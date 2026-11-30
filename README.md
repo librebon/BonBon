@@ -1,6 +1,6 @@
-# Libreworks
+# BonBon / Libreworks
 
-Libreworks is a native Linux image editor for web graphics. It follows the look
+BonBon is a native Linux image editor for web graphics. It follows the look
 and workflow of Macromedia Fireworks MX 2004 and adds modern formats: WebP, AVIF,
 JPEG XL, HEIC, APNG, animated GIF/WebP/AVIF/JXL, layered PSD / OpenRaster / GIMP XCF, SVG, PDF,
 camera RAW, HDR (OpenEXR / Radiance), GPU textures (DDS / KTX2), icons (ICO / CUR / ICNS) and more.
