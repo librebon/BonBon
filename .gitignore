@@ -7,3 +7,7 @@ dist/
 
 # packaging/cpack-dpkg-shlibdeps.sh may leave debian/ if cwd is the source tree.
 /debian/
+
+# Windows cross-build downloads (packaging/windows/build-win.sh)
+/win-deps/
+aqtinstall.log

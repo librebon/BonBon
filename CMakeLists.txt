@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(Libreworks VERSION 0.3.37 LANGUAGES C CXX)
+project(Libreworks VERSION 0.3.38 LANGUAGES C CXX)
 
 include(cmake/LwBrand.cmake)
 configure_file(${CMAKE_SOURCE_DIR}/src/brand/Brand.h.in
@@ -130,7 +130,41 @@ endif()
 
 # Private MozJPEG / jpegli builds: libjpeg.so.62-ABI libraries renamed liblw-mozjpeg.so / liblw-jpegli.so,
 # loaded with dlopen(RTLD_LOCAL | RTLD_DEEPBIND) so they never clash with the system libjpeg.
-if(LW_BUILD_JPEG_ENCODERS)
+if(LW_BUILD_JPEG_ENCODERS AND WIN32)
+  # Windows (MinGW cross build): same libraries as DLLs, loaded with QLibrary (see JpegIO.cpp).
+  # Built with the libjpeg 8 API/ABI (JPEG_LIB_VERSION 80) to match the jpeglib.h of the MinGW
+  # libjpeg-turbo we compile JpegIO.cpp against (Linux distros ship the 6.2 ABI instead).
+  include(ExternalProject)
+  set(LW_JPEG_ENC_DIR ${CMAKE_BINARY_DIR}/jpeg-encoders)
+  set(_lw_xargs -DCMAKE_TOOLCHAIN_FILE=${CMAKE_TOOLCHAIN_FILE} -DLW_WIN_SYSROOT=${LW_WIN_SYSROOT} -DLW_WIN_QT=${LW_WIN_QT})
+  ExternalProject_Add(mozjpeg_ext
+    URL ${CMAKE_SOURCE_DIR}/third_party/archives/mozjpeg-4.1.5.tar.gz
+    CMAKE_ARGS ${_lw_xargs} -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR> -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DENABLE_SHARED=ON -DENABLE_STATIC=OFF
+               -DPNG_SUPPORTED=OFF -DWITH_TURBOJPEG=OFF -DWITH_JAVA=OFF -DWITH_SIMD=OFF -DREQUIRE_SIMD=OFF
+               -DWITH_ARITH_ENC=OFF -DWITH_ARITH_DEC=OFF -DWITH_12BIT=OFF -DWITH_MEM_SRCDST=ON -DWITH_JPEG8=ON
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target jpeg
+    INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory ${LW_JPEG_ENC_DIR}
+      COMMAND ${CMAKE_COMMAND} -E copy <BINARY_DIR>/libjpeg-8.dll ${LW_JPEG_ENC_DIR}/lw-mozjpeg.dll
+    BUILD_BYPRODUCTS ${LW_JPEG_ENC_DIR}/lw-mozjpeg.dll
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+  ExternalProject_Add(jpegli_ext
+    URL ${CMAKE_SOURCE_DIR}/third_party/archives/jpegli-src.tar.xz
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/packaging/windows/jpegli-mingw-patch.cmake
+    CMAKE_ARGS ${_lw_xargs} -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+               -DJPEGLI_ENABLE_TOOLS=OFF -DJPEGLI_ENABLE_BENCHMARK=OFF -DJPEGLI_ENABLE_DEVTOOLS=OFF
+               -DJPEGLI_ENABLE_DOXYGEN=OFF -DJPEGLI_ENABLE_MANPAGES=OFF -DJPEGLI_ENABLE_JNI=OFF
+               -DJPEGLI_ENABLE_SJPEG=OFF -DJPEGLI_ENABLE_OPENEXR=OFF -DJPEGLI_ENABLE_SKCMS=OFF
+               -DJPEGLI_FORCE_SYSTEM_HWY=ON -DJPEGLI_FORCE_SYSTEM_LCMS2=ON -DJPEGLI_BUNDLE_LIBPNG=NO
+               -DJPEGLI_ENABLE_JPEGLI_LIBJPEG=ON -DJPEGLI_LIBJPEG_LIBRARY_SOVERSION=8 -DJPEGLI_LIBJPEG_LIBRARY_VERSION=8.3.0
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target jpeg -j
+    INSTALL_COMMAND ${CMAKE_COMMAND} -E make_directory ${LW_JPEG_ENC_DIR}
+      COMMAND ${CMAKE_COMMAND} -E copy <BINARY_DIR>/lib/jpegli/libjpeg.dll ${LW_JPEG_ENC_DIR}/lw-jpegli.dll
+    BUILD_BYPRODUCTS ${LW_JPEG_ENC_DIR}/lw-jpegli.dll
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+  add_dependencies(lwcore mozjpeg_ext jpegli_ext)
+  target_compile_definitions(lwcore PUBLIC LW_JPEG_ENCODER_BUILD_DIR="${LW_JPEG_ENC_DIR}")
+  install(FILES ${LW_JPEG_ENC_DIR}/lw-mozjpeg.dll ${LW_JPEG_ENC_DIR}/lw-jpegli.dll DESTINATION jpeg-encoders)
+elseif(LW_BUILD_JPEG_ENCODERS)
   include(ExternalProject)
   find_program(PATCHELF patchelf REQUIRED)
   set(LW_JPEG_ENC_DIR ${CMAKE_BINARY_DIR}/jpeg-encoders)
@@ -217,13 +251,17 @@ add_library(lwui STATIC
 target_link_libraries(lwui PUBLIC lwcore Qt6::Widgets)
 # v0.3.4: the eyedropper uses xdg-desktop-portal's PickColor on Wayland when Qt's D-Bus module is there
 find_package(Qt6 QUIET COMPONENTS DBus)
-if(TARGET Qt6::DBus)
+if(TARGET Qt6::DBus AND NOT WIN32)
   target_link_libraries(lwui PUBLIC Qt6::DBus)
   target_compile_definitions(lwui PUBLIC LW_HAVE_DBUS=1)
 endif()
 add_executable(${LW_EXE_NAME} src/main.cpp)
 target_link_libraries(${LW_EXE_NAME} PRIVATE lwui)
 set_target_properties(${LW_EXE_NAME} PROPERTIES OUTPUT_NAME ${LW_EXE_NAME} RUNTIME_OUTPUT_NAME ${LW_EXE_NAME})
+if(WIN32)
+  # Windows: GUI subsystem, icon + version resource (packaging/windows/app.rc.in)
+  include(packaging/windows/windows.cmake)
+endif()
 # Stable alias so scripts can depend on "libreworks" even for a Bonbon build.
 if(NOT TARGET libreworks)
   add_executable(libreworks ALIAS ${LW_EXE_NAME})

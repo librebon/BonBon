@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/lw-fonts">
+    <file>NotoSans-Regular.ttf</file>
+    <file>NotoSans-Bold.ttf</file>
+  </qresource>
+</RCC>

@@ -24,6 +24,7 @@
 #include <QDoubleSpinBox>
 #include "WideFontCombo.h"
 #include <QFontComboBox>
+#include <QResizeEvent>
 #include <QScreen>
 #include <QListView>
 #include <QGridLayout>
@@ -44,6 +45,7 @@
 #include <QTimer>
 #include <QEvent>
 #include <memory>
+#include "ComboFit.h"
 
 
 namespace {
@@ -1285,6 +1287,65 @@ brush::Params liveBrushParams()
 }
 }
 
+namespace {
+// LIB-8: widen closed combos in a tool-options grid to their widest item where
+// the layout already has room. A combo that shares its column with a wider
+// field (e.g. the "Pressure:" check-box row) grows up to that field's width;
+// a combo alone in its column grows to its widest item (ComboFit's inspector
+// cap still applies). Item widths are a few font-metric calls per combo, so
+// this stays off the theme-switch path and costs nothing measurable at build.
+void widenGridCombos(QGridLayout *g, int availW)
+{
+    if (!g) return;
+    struct Cell { QWidget *w; int col; };
+    QList<Cell> cells;
+    for (int i = 0; i < g->count(); ++i) {
+        int r, c, rs, cs;
+        g->getItemPosition(i, &r, &c, &rs, &cs);
+        if (QWidget *w = g->itemAt(i)->widget()) if (!qobject_cast<QLabel *>(w)) cells.append({w, c});
+    }
+    QList<QPair<QComboBox *, int>> lone;   // widened past every sibling: undo first if the row overflows
+    for (const Cell &cell : cells) {
+        auto *combo = qobject_cast<QComboBox *>(cell.w);
+        if (!combo || qobject_cast<QFontComboBox *>(combo)) continue;
+        const int cur = combo->sizeHint().width();
+        const int need = combofit::itemsWidth(combo);
+        if (need <= cur) continue;
+        int sib = 0;
+        for (const Cell &o : cells)
+            if (o.w != combo && o.col == cell.col) sib = qMax(sib, o.w->sizeHint().width());
+        // Match a wider sibling (Pressure row) even if that exceeds kInspectorCap;
+        // a combo with no wider sibling is capped so the panel does not grow.
+        const int cap = sib > cur ? qMax(combofit::kInspectorCap, sib) : combofit::kInspectorCap;
+        const int want = qMin(cap, sib > cur ? qMin(need, sib) : need);
+        if (want <= cur) continue;
+        combo->setProperty("_lwComboFitKeepMin", true);
+        combo->setMinimumWidth(want);
+        if (combo->maximumWidth() < want)
+            combo->setMaximumWidth(want);
+        if (sib <= cur) lone.append({combo, want});
+    }
+    if (availW <= 0) return;
+    // never make the options row wider than the panel: drop lone widenings, last first
+    while (!lone.isEmpty() && g->sizeHint().width() > availW) {
+        lone.takeLast().first->setMinimumWidth(0);
+        g->invalidate();
+    }
+}
+}
+
+void fitPageCombos(QWidget *page, int avail)
+{
+    if (!page || avail <= 0) return;
+    const auto grids = page->findChildren<QGridLayout *>();
+    QList<QGridLayout *> top;
+    for (QGridLayout *g : grids) {
+        // only the page's own option grids, not nested dialogs
+        if (g->parentWidget() && page->isAncestorOf(g->parentWidget()))
+            widenGridCombos(g, avail);
+    }
+}
+
 void PropertyInspector::buildToolOptions(Tool t) {
     if (m_toolOpts) {   // detach now so lookups never find the old controls; delete once idle
         m_toolOpts->hide();
@@ -2075,6 +2136,19 @@ void PropertyInspector::buildToolOptions(Tool t) {
         break;
     }
     Q_UNUSED(as);
+    if (QGridLayout *grid = qobject_cast<QGridLayout *>(m_toolOpts->layout())) {
+        m_toolOpts->ensurePolished();
+        grid->activate();
+        // The tool host shrink-wraps; spare space is the stretch on the tool page
+        // (title + margins + spacing sit beside it). Use that budget so widening
+        // a lone combo is not immediately treated as overflow.
+        int avail = 0;
+        if (QWidget *page = m_toolHost->parentWidget()) {
+            avail = page->width() - m_toolTitle->width() - 14 - 16;
+        }
+        widenGridCombos(grid, avail);
+
+    }
     m_toolOpts->show();
 }
 
@@ -2393,6 +2467,20 @@ void PropertyInspector::changeEvent(QEvent *e) {
             setProperty(pending, true);
             QTimer::singleShot(0, this, [this] { setProperty(pending, false); updateMinimumHeight(); });
         }
+    }
+}
+
+void PropertyInspector::resizeEvent(QResizeEvent *e) {
+    QWidget::resizeEvent(e);
+    if (m_measuring) return;
+    if (m_toolOpts && m_toolHost && m_stack && m_stack->currentWidget() == m_toolHost->parentWidget()) {
+        int avail = 0;
+        if (QWidget *page = m_toolHost->parentWidget())
+            avail = page->width() - (m_toolTitle ? m_toolTitle->width() : 0) - 14 - 16;
+        widenGridCombos(qobject_cast<QGridLayout *>(m_toolOpts->layout()), avail);
+    } else if (m_stack && m_stack->currentIndex() == 1) {
+        if (QWidget *page = m_stack->widget(1))
+            fitPageCombos(page, page->width() - 12);
     }
 }
 

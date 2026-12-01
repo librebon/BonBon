@@ -30,12 +30,28 @@
 #include "io/Batch.h"
 #include <QGuiApplication>
 #include <cstring>
+#ifdef _WIN32
+#  ifndef NOMINMAX
+#    define NOMINMAX
+#  endif
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#  include <QFontDatabase>
+#endif
 
 // v0.3.0: `libreworks --batch script.json [files...]` runs a Batch Process script headless.
 static int runBatchCli(int argc, char **argv) {
     // no display needed: fall back to the offscreen platform (text still renders)
+#ifdef _WIN32
+    // GUI-subsystem exe: print to the console we were started from (cmd / PowerShell), if any.
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        std::freopen("CONOUT$", "w", stdout);
+        std::freopen("CONOUT$", "w", stderr);
+    }
+#else
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
+#endif
     QGuiApplication app(argc, argv);
     QGuiApplication::setApplicationName(brand::name());
     QGuiApplication::setOrganizationName(brand::org());
@@ -76,6 +92,11 @@ static int runBatchCli(int argc, char **argv) {
 int main(int argc, char **argv) {
     for (int i = 1; i < argc; ++i)
         if (std::strcmp(argv[i], "--batch") == 0 || std::strncmp(argv[i], "--batch=", 8) == 0) return runBatchCli(argc, argv);
+#ifdef _WIN32
+    // Render text with FreeType, as on Linux, so glyph metrics (and the Properties panel layout
+    // and dropdown widths sized from them) match; an explicit QT_QPA_PLATFORM still wins.
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
+#endif
     QApplication app(argc, argv);
     QApplication::setApplicationName(brand::name());
     QApplication::setOrganizationName(brand::org());
@@ -85,6 +106,19 @@ int main(int argc, char **argv) {
     QApplication::setWindowIcon(icons::appIconIcon());
     codec::heifInitPlugins();   // HEIC: libheif plugins (bundled ones first in the AppImage / tarball)
     theme::apply(app);
+#ifdef _WIN32
+    // After theme::apply: setting the app style / style sheet re-reads the Windows theme fonts.
+    // The Linux builds get Noto Sans 9 pt from fontconfig; ship the same face (regular + bold,
+    // packaging/windows/fonts, SIL OFL 1.1) instead of Windows' Segoe UI.
+    if (QFontDatabase::addApplicationFont(QStringLiteral(":/lw-fonts/NotoSans-Regular.ttf")) >= 0) {
+        QFontDatabase::addApplicationFont(QStringLiteral(":/lw-fonts/NotoSans-Bold.ttf"));
+        QFont uiFont(QStringLiteral("Noto Sans"));
+        uiFont.setPointSizeF(9);
+        QApplication::setFont(uiFont);
+        // (setFont without a class name also replaces the Windows theme's per-class fonts for
+        // menus, item views, tooltips..., so every widget uses it, as on Linux)
+    }
+#endif
     appState().loadPrefs();
     appState().loadToolOptions();
     if (appState().prefs.carryToolSettings) appState().loadCarriedEnvironment();

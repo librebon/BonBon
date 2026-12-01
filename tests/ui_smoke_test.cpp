@@ -3724,11 +3724,17 @@ private slots:
         pd->commit(QStringLiteral("rects"));
         pd->setSelection({a, b});
         QTest::qWait(20);
-        for (const char *id : {"path.join", "path.split", "path.union", "path.intersect", "path.punch", "path.crop",
+        for (const char *id : {"path.join", "path.union", "path.intersect", "path.punch", "path.crop",
                                "path.simplify", "path.expand", "path.inset", "path.convert"}) {
             QAction *act = w->action(QString::fromLatin1(id));
             QVERIFY2(act && act->isEnabled(), id);
         }
+        // Split is for a composite path (after Join), not two simple rectangles
+        QVERIFY(!w->action(QStringLiteral("path.split"))->isEnabled());
+        w->action(QStringLiteral("path.join"))->trigger();
+        QVERIFY(w->action(QStringLiteral("path.split"))->isEnabled());
+        pd->undo();
+        pd->setSelection({a, b});
         QCOMPARE(w->action(QStringLiteral("path.join"))->shortcut(), QKeySequence(QStringLiteral("Ctrl+J")));
         QCOMPARE(w->action(QStringLiteral("path.convert"))->shortcut(), QKeySequence(QStringLiteral("Ctrl+Shift+P")));
         const int before = countObjects(pd);

@@ -5,6 +5,7 @@
 #include "Render.h"
 #include "io/LwdFormat.h"
 #include <QDir>
+#include <QStandardPaths>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -159,8 +160,14 @@ QVector<Style> builtins() {
 }
 
 QString userFile() {
+#ifdef _WIN32
+    // %LOCALAPPDATA%, next to where Qt keeps the other per-user data on Windows
+    QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
+    if (base.isEmpty()) base = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+#else
     QString base = qEnvironmentVariable("XDG_CONFIG_HOME");
     if (base.isEmpty()) base = QDir::homePath() + QStringLiteral("/.config");
+#endif
     return base + QLatin1Char('/') + brand::nameLower() + QStringLiteral("/styles.json");
 }
 

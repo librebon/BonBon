@@ -31,11 +31,17 @@
   </description>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.37/data/screenshots/01-main.png</image>
+      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.38/data/screenshots/01-main.png</image>
       <caption>Editing a bitmap document</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.38" date="2026-11-30">
+      <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.38</url>
+      <description>
+        <p>Menu commands that need a document or a particular selection are now disabled until they apply, including Edit Text. Properties panel dropdowns widen to their longest items. Official Windows builds are available, using the same Noto Sans UI font as Linux, and Snapcraft packaging is included.</p>
+      </description>
+    </release>
     <release version="0.3.37" date="2026-11-24">
       <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.37</url>
       <description>

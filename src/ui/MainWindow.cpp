@@ -1462,20 +1462,35 @@ void MainWindow::updateActions() {
     Document *d = currentDoc();
     const bool has = d != nullptr;
     const bool sel = has && !d->selection.isEmpty();
+    const bool pix = has && !d->pixelSelection.isEmpty();
     static const QStringList needDoc = {
         QStringLiteral("file.close"), QStringLiteral("file.save"), QStringLiteral("file.saveas"), QStringLiteral("file.export"),
-        QStringLiteral("file.exportpreview"), QStringLiteral("file.exporthtml"), QStringLiteral("file.exportfavicons"), QStringLiteral("edit.insertframe"), QStringLiteral("edit.paste"), QStringLiteral("select.all"), QStringLiteral("select.none"),
-        QStringLiteral("select.inverse"), QStringLiteral("modify.imagesize"), QStringLiteral("modify.canvassize"), QStringLiteral("modify.trim"),
-        QStringLiteral("modify.fit"), QStringLiteral("modify.canvasrotate"), QStringLiteral("modify.flattenlayers"), QStringLiteral("cmd.exportframes"), QStringLiteral("view.fit"),
-        QStringLiteral("view.actual"), QStringLiteral("view.resetpanes"), QStringLiteral("view.zoomin"), QStringLiteral("view.zoomout")};
+        QStringLiteral("file.exportpreview"), QStringLiteral("file.exporthtml"), QStringLiteral("file.exportfavicons"),
+        QStringLiteral("file.import"), QStringLiteral("file.exportslices"), QStringLiteral("file.exportimagemap"),
+        QStringLiteral("edit.insertframe"), QStringLiteral("edit.paste"), QStringLiteral("edit.pasteinplace"),
+        QStringLiteral("select.all"), QStringLiteral("select.none"),
+        QStringLiteral("select.inverse"), QStringLiteral("select.quickmask"),
+        QStringLiteral("modify.imagesize"), QStringLiteral("modify.canvassize"), QStringLiteral("modify.trim"),
+        QStringLiteral("modify.fit"), QStringLiteral("modify.fitToWindow"), QStringLiteral("modify.canvasrotate"),
+        QStringLiteral("modify.canvascolor"), QStringLiteral("modify.canvas180"), QStringLiteral("modify.canvas90cw"),
+        QStringLiteral("modify.canvas90ccw"), QStringLiteral("modify.flattenlayers"),
+        QStringLiteral("cmd.exportframes"), QStringLiteral("view.fit"),
+        QStringLiteral("view.actual"), QStringLiteral("view.resetpanes"), QStringLiteral("view.zoomin"), QStringLiteral("view.zoomout"),
+        QStringLiteral("view.fitsel"), QStringLiteral("view.web"),
+        QStringLiteral("anim.addframe"), QStringLiteral("anim.dupframe"), QStringLiteral("anim.delframe"),
+        QStringLiteral("anim.play"), QStringLiteral("anim.next"), QStringLiteral("anim.prev")};
     for (const QString &id : needDoc) if (auto *a = action(id)) a->setEnabled(has);
     static const QStringList needSel = {
         QStringLiteral("edit.cut"), QStringLiteral("edit.copy"), QStringLiteral("edit.duplicate"), QStringLiteral("edit.clone"),
         QStringLiteral("edit.insertslice"), QStringLiteral("edit.inserthotspot"),
         QStringLiteral("modify.flattensel"), QStringLiteral("arrange.front"), QStringLiteral("arrange.forward"), QStringLiteral("arrange.backward"),
         QStringLiteral("arrange.back"), QStringLiteral("modify.rot180"), QStringLiteral("modify.rot90cw"), QStringLiteral("modify.rot90ccw"),
-        QStringLiteral("modify.fliph"), QStringLiteral("modify.flipv"), QStringLiteral("modify.numeric"), QStringLiteral("modify.removexform"), QStringLiteral("cmd.shadow"), QStringLiteral("cmd.removefx"),
+        QStringLiteral("modify.fliph"), QStringLiteral("modify.flipv"), QStringLiteral("modify.numeric"), QStringLiteral("modify.removexform"),
+        QStringLiteral("modify.mergedown"), QStringLiteral("modify.freetransform"), QStringLiteral("modify.scale"),
+        QStringLiteral("modify.skew"), QStringLiteral("modify.distort"), QStringLiteral("modify.perspective"),
+        QStringLiteral("cmd.shadow"), QStringLiteral("cmd.removefx"),
         QStringLiteral("symbol.convert"), QStringLiteral("symbol.tween"), QStringLiteral("anim.animate"),
+        QStringLiteral("anim.copytoframes"), QStringLiteral("anim.distributetoframes"),
         QStringLiteral("path.join"), QStringLiteral("path.split"), QStringLiteral("path.union"), QStringLiteral("path.intersect"),
         QStringLiteral("path.punch"), QStringLiteral("path.crop"), QStringLiteral("path.simplify"), QStringLiteral("path.expand"),
         QStringLiteral("path.inset"), QStringLiteral("path.convert"), QStringLiteral("modify.tracebitmap"),
@@ -1483,13 +1498,31 @@ void MainWindow::updateActions() {
     for (const QString &id : needSel) if (auto *a = action(id)) a->setEnabled(sel);
     for (const QString &id : {QStringLiteral("view.showall"), QStringLiteral("modify.unlockall")}) if (auto *a = action(id)) a->setEnabled(has);
     if (auto *a = action(QStringLiteral("edit.pasteattributes"))) a->setEnabled(sel && !g_clipboard.isEmpty());
+
+    int nEdit = 0, nText = 0, nBmp = 0, nInst = 0, nConvert = 0, nToPath = 0, nAlter = 0, nSplit = 0, nOnPath = 0, nFx = 0, nGuide = 0;
+    if (sel) {
+        for (VObject *o : d->selectedEditable()) {
+            ++nEdit;
+            if (o->type == ObjType::Text) { ++nText; if (o->textOnPath) ++nOnPath; }
+            else if (o->type == ObjType::Bitmap) ++nBmp;
+            else if (o->isInstance()) ++nInst;
+            if (o->type == ObjType::Path || o->type == ObjType::Rect || o->type == ObjType::Ellipse || o->type == ObjType::Line) ++nGuide;
+            if (paths::canConvert(*o)) {
+                ++nConvert;
+                if (o->type != ObjType::Path) ++nToPath;
+                if (o->type != ObjType::Line) ++nAlter;
+            }
+            if (o->type == ObjType::Path && !o->contours.isEmpty()) ++nSplit;
+            if (!o->effects.isEmpty()) ++nFx;
+        }
+    }
+    auto en = [this](const char *id, bool on) { if (auto *a = action(QString::fromLatin1(id))) a->setEnabled(on); };
     {   // groups and masks
         int n = 0, groups = 0;
         if (sel) for (VObject *o : d->selectedOutermost()) { ++n; if (o->type == ObjType::Group) ++groups; }
         const bool clip = !g_clipboard.isEmpty() || (QApplication::clipboard()->mimeData() && QApplication::clipboard()->mimeData()->hasImage());
         VObject *owner = has ? d->find(d->maskOwnerOfSelection()) : nullptr;
         const bool masked = owner && owner->hasMask();
-        auto en = [this](const char *id, bool on) { if (auto *a = action(QString::fromLatin1(id))) a->setEnabled(on); };
         en("modify.group", n >= 1);
         en("modify.ungroup", groups > 0);
         en("mask.pasteasmask", n >= 1 && clip);
@@ -1506,6 +1539,83 @@ void MainWindow::updateActions() {
         en("select.exitgroup", has && d->enteredGroup != 0);
         if (auto *a = action(QStringLiteral("mask.link"))) { QSignalBlocker b(a); a->setChecked(masked && owner->maskLinked); }
     }
+    // Cut / Copy / Clear also apply to a pixel selection (as in Fireworks)
+    en("edit.cut", sel || pix);
+    en("edit.copy", sel || pix);
+    en("edit.clear", sel || pix);
+    en("edit.copymerged", pix);
+    en("select.none", sel || pix);
+    en("view.fitsel", sel || pix);
+    en("file.exportselarea", pix);
+    en("file.revert", has && !d->filePath.isEmpty());
+    en("select.feather", pix);
+    en("select.expand", pix);
+    en("select.contract", pix);
+    en("select.border", pix);
+    en("select.smooth", pix);
+    en("select.similar", pix);
+    en("select.save", pix);
+    en("select.topath", pix);
+    en("select.restore", has && !d->savedSelections.isEmpty());
+    en("modify.bitmapviacopy", pix);
+    en("modify.bitmapviacut", pix);
+    en("modify.flattenlayers", has && d->s.layers.size() >= 2);
+    en("anim.delframe", has && d->s.frames.size() > 1);
+    en("anim.next", has && d->s.frames.size() > 1);
+    en("anim.prev", has && d->s.frames.size() > 1);
+
+    // Combine Path needs two or more shapes; Split needs a composite path
+    const bool combine = nConvert >= 2;
+    en("path.join", combine);
+    en("path.union", combine);
+    en("path.intersect", combine);
+    en("path.punch", combine);
+    en("path.crop", combine);
+    en("path.split", nSplit > 0);
+    en("path.simplify", nAlter > 0);
+    en("path.expand", nConvert > 0);
+    en("path.inset", nAlter > 0);
+    en("path.convert", nToPath > 0);
+
+    // Text styles apply to selected text, or to the Text tool's defaults
+    const bool textStyle = nText > 0 || appState().tool() == Tool::Text;
+    for (const char *id : {"text.bold", "text.italic", "text.left", "text.center", "text.right", "text.justify",
+                           "text.horizontal", "text.vertical", "text.ltr", "text.rtl", "text.larger", "text.smaller"})
+        en(id, textStyle);
+    en("text.reverse", nOnPath > 0);
+    en("text.attach", nEdit == 2 && nText == 1 && nGuide == 1);
+    en("text.detach", nOnPath > 0);
+    {   // Edit Text: only for a single selected text object (as in Fireworks)
+        VObject *one = sel ? d->singleSelected() : nullptr;
+        en("edit.edittext", one && one->type == ObjType::Text);
+        en("symbol.edit", one && one->isInstance());
+    }
+    en("symbol.breakapart", nInst > 0);
+    en("symbol.tween", nInst >= 2);
+    en("modify.tracebitmap", nBmp > 0);
+    en("modify.toindexed", nBmp > 0);
+    en("modify.editpalette", nBmp > 0);
+    en("modify.paletteswap", nBmp > 0);
+    en("cmd.seamless", nBmp > 0);
+    en("cmd.removefx", nFx > 0);
+    en("filter.contentaware", nBmp > 0 && pix);
+
+    // prefix groups: Filters need a bitmap; Live Effects need an editable object
+    for (auto it = m_actions.begin(); it != m_actions.end(); ++it) {
+        if (!it.value()) continue;
+        const QString &id = it.key();
+        if (id.startsWith(QLatin1String("filter."))) {
+            if (id != QLatin1String("filter.contentaware")) it.value()->setEnabled(nBmp > 0);
+        } else if (id.startsWith(QLatin1String("fx."))) {
+            it.value()->setEnabled(nEdit > 0);
+        } else if (id.startsWith(QLatin1String("view.mode"))) {
+            it.value()->setEnabled(has);
+        } else if (id.startsWith(QLatin1String("view.zoom")) && id.size() > 9 && id.at(9).isDigit()) {
+            it.value()->setEnabled(has);
+        } else if (id.startsWith(QLatin1String("align."))) {
+            it.value()->setEnabled(sel);
+        }
+    }
     if (auto *a = action(QStringLiteral("modify.editgradient"))) {
         bool grad = false;
         if (sel) for (VObject *o : d->selectedEditable()) if (o->isVector() && o->fillOn && fills::isGradient(o->fillKind)) grad = true;
@@ -1516,7 +1626,7 @@ void MainWindow::updateActions() {
     }
     // per-document view aids
     for (const QString &id : {QStringLiteral("view.grid"), QStringLiteral("view.gridsnap"), QStringLiteral("view.gridedit"), QStringLiteral("view.guides"),
-                              QStringLiteral("view.guideslock"), QStringLiteral("view.guidessnap"), QStringLiteral("view.guidesedit")})
+                              QStringLiteral("view.guideslock"), QStringLiteral("view.guidessnap"), QStringLiteral("view.guidesedit"), QStringLiteral("view.rulers")})
         if (auto *a = action(id)) a->setEnabled(has);
     auto check = [this](const QString &id, bool on) { if (auto *a = action(id)) { QSignalBlocker b(a); a->setChecked(on); } };
     check(QStringLiteral("view.grid"), has && d->grid.show);
@@ -1535,6 +1645,7 @@ void MainWindow::updateActions() {
     }
     syncWebFeatureUi();
 }
+
 
 bool MainWindow::maybeSave(Document *doc) {
     if (m_symbolEdits.contains(doc)) { pushSymbolEdit(doc); return true; } // edits are already in the parent

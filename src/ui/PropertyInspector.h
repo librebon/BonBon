@@ -37,6 +37,7 @@ public:
     void updateMinimumHeight();
 protected:
     void changeEvent(QEvent *e) override;
+    void resizeEvent(QResizeEvent *e) override;
 signals:
     void canvasSizeRequested();
     void imageSizeRequested();

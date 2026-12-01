@@ -4,6 +4,8 @@
 #   make package            — .deb + AppImage + tar.gz for Libreworks
 #   make bonbon-package     — same for Bonbon
 #   make test               — ctest in build/
+#   make windows            — Windows x86_64 zip (+ NSIS setup) for Libreworks, cross-built with MinGW-w64
+#   make bonbon-windows     — same for Bonbon (see packaging/windows/README.md)
 #   make clean              — remove build/ and build-bonbon/
 
 BUILD ?= build
@@ -12,7 +14,7 @@ CMAKE ?= cmake
 NINJA ?= ninja
 JOBS ?= $(shell nproc 2>/dev/null || echo 4)
 
-.PHONY: all libreworks bonbon package bonbon-package test clean configure configure-bonbon
+.PHONY: all libreworks bonbon package bonbon-package test clean configure configure-bonbon windows bonbon-windows
 
 all: libreworks
 
@@ -37,6 +39,12 @@ package: libreworks
 bonbon-package: bonbon
 	cd $(BONBON_BUILD) && cpack -G DEB
 	packaging/build-appimage.sh $(BONBON_BUILD)
+
+windows:
+	JOBS=$(JOBS) packaging/windows/build-win.sh libreworks
+
+bonbon-windows:
+	JOBS=$(JOBS) packaging/windows/build-win.sh bonbon
 
 test: libreworks
 	cd $(BUILD) && QT_QPA_PLATFORM=offscreen ctest --output-on-failure -j$(JOBS)

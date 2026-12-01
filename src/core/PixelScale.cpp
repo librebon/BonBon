@@ -423,9 +423,8 @@ QImage mmpx(const Src &s) {
 // ---------------------------------------------------------------- hqx / xBR (libxbr) and xBRZ
 const xbr_data *xbrData() {
     // the RGB -> YUV table is 64 MB; built once, the first time hqx or xBR runs
-    static std::unique_ptr<xbr_data> data;
-    static std::once_flag once;
-    std::call_once(once, [] { data.reset(new xbr_data); xbr_init_data(data.get()); });
+    // function-local static, not std::call_once (see heifInitPlugins in HeifIO.cpp)
+    static const std::unique_ptr<xbr_data> data = [] { std::unique_ptr<xbr_data> d(new xbr_data); xbr_init_data(d.get()); return d; }();
     return data.get();
 }
 

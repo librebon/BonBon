@@ -222,6 +222,14 @@ bool isFileTypeCombo(const QComboBox *combo)
     return false;
 }
 
+int itemsWidth(const QComboBox *combo)
+{
+    if (!combo) return 0;
+    const int text = isHugeModel(combo) ? textWidth(combo, combo->currentText())
+                                        : qMax(textWidth(combo, combo->currentText()), widestItem(combo));
+    return text + chromeWidth(combo);
+}
+
 static bool sameFitFont(const QFont &a, const QFont &b)
 {
     return a.family() == b.family() && a.pointSizeF() == b.pointSizeF()
@@ -259,6 +267,10 @@ void apply(QComboBox *combo)
     const int origMax = combo->property("_lwComboFitOrigMax").toInt();
     if (origMax > 0 && origMax < QWIDGETSIZE_MAX)
         cap = qMin(cap, origMax);
+    // A PI layout pass may set a larger minimum (e.g. match the Pressure row).
+    // Don't shrink that, and raise the cap so setMaximumWidth does not clip it.
+    if (combo->property("_lwComboFitKeepMin").toBool() && combo->minimumWidth() > 0)
+        cap = qMax(cap, combo->minimumWidth());
     const int origMcl = combo->property("_lwComboFitOrigMcl").toInt();
     const int wantText = isHugeModel(combo)
                               ? textWidth(combo, combo->currentText())
@@ -267,7 +279,7 @@ void apply(QComboBox *combo)
         combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     if (combo->maximumWidth() != cap)
         combo->setMaximumWidth(cap);
-    if (combo->minimumWidth() > cap)
+    if (combo->minimumWidth() > cap && !combo->property("_lwComboFitKeepMin").toBool())
         combo->setMinimumWidth(0);
 
     // Grow the closed width only on roomy, already-parented surfaces.

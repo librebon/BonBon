@@ -124,6 +124,10 @@ static bool imagesEqual(const QImage &a, const QImage &b) { return a.size() == b
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+#ifdef _WIN32
+    // the registry-backed QSettings needs an organisation (the tone-map setting round-trips through it)
+    QGuiApplication::setOrganizationName(QStringLiteral("LibreworksTests"));
+#endif
     QTemporaryDir tmp;
     if (qEnvironmentVariableIsSet("LW_KEEP_TMP")) { tmp.setAutoRemove(false); std::printf("Temp dir: %s\n", qPrintable(tmp.path())); }
     Document *doc = Document::createSample();

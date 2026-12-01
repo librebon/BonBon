@@ -1,0 +1,149 @@
+# Official Snapcraft recipe for Bonbon 0.3.38.
+# Builds against the v0.3.38 tag. For a checkout that is not that tag,
+# use the local-source variant (snapcraft has no --project-file flag):
+#   snap/build-local.sh
+#
+# Qt 6 comes from the kde-neon-6 extension (kf6-core24 / kde-qt6-core24-sdk),
+# not from Ubuntu 24.04's older Qt. That runtime is new enough to hit the
+# same pop-up slider layout bug as the KDE Flatpak; 0.3.37 already contains
+# the PopupSlider fix, so no extra snap workaround is required.
+name: bonbon
+title: Bonbon
+version: "0.3.38"
+summary: Fireworks-style web image editor
+description: |
+  Bonbon is a native image editor in the spirit of Macromedia Fireworks
+  MX 2004. It combines bitmap and vector tools in one document, with an
+  Optimize panel for exporting modern web formats.
+
+  Documents are saved as .bon files. Bonbon can also open Libreworks .lwd
+  documents, plus common still-image, raw, and high-dynamic-range formats.
+license: GPL-3.0-or-later
+website: https://github.com/librebon/BonBon
+source-code: https://github.com/librebon/BonBon
+issues: https://github.com/librebon/BonBon/issues
+icon: packaging/icons/bonbon/512x512/bonbon.png
+confinement: strict
+grade: stable
+base: core24
+platforms:
+  amd64:
+
+apps:
+  bonbon:
+    extensions: [kde-neon-6]
+    common-id: io.github.librebon.BonBon
+    desktop: usr/share/applications/io.github.librebon.BonBon.desktop
+    command: usr/bin/bonbon
+    plugs:
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+      - home
+      - removable-media
+      # Qt tablet events normally arrive through the wayland/x11 plugs
+      # (QTabletEvent). raw-input covers direct /dev/input access if needed;
+      # it does not auto-connect. joystick is not used (game pads, not styli).
+      - raw-input
+    environment:
+      LIBHEIF_PLUGIN_PATH: $SNAP/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR/libheif/plugins
+
+parts:
+  bonbon:
+    plugin: cmake
+    cmake-generator: Ninja
+    source: https://github.com/librebon/BonBon.git
+    source-type: git
+    source-tag: v0.3.38
+    parse-info:
+      - usr/share/metainfo/io.github.librebon.BonBon.metainfo.xml
+    build-snaps:
+      - kde-qt6-core24-sdk/latest/beta
+      - kf6-core24-sdk/latest/beta
+    build-packages:
+      - cmake
+      - ninja-build
+      - pkg-config
+      - g++
+      - patchelf
+      - zlib1g-dev
+      - libpng-dev
+      - libjpeg-dev
+      - libgif-dev
+      - libtiff-dev
+      - libwebp-dev
+      - libavif-dev
+      - libjxl-dev
+      - libheif-dev
+      - libraw-dev
+      - libopenexr-dev
+      - libimath-dev
+      - libdeflate-dev
+      - libzstd-dev
+      - libimagequant-dev
+      - libzopfli-dev
+      - liblcms2-dev
+    # core24 (Ubuntu 24.04) debs are adequate for these codecs; no need to
+    # rebuild the Flatpak source modules (Imath, libdeflate, OpenEXR, LibRaw,
+    # libimagequant, zopfli). Qt is provided by the KDE neon 6 SDK, not these
+    # packages — do not stage libqt6*.
+    stage-packages:
+      - zlib1g
+      - libpng16-16t64
+      - libjpeg-turbo8
+      - libgif7
+      - libtiff6
+      - libwebp7
+      - libwebpdemux2
+      - libwebpmux3
+      - libavif16
+      - libjxl0.7
+      - libheif1
+      - libheif-plugin-libde265
+      - libheif-plugin-x265
+      - libraw23t64
+      - libopenexr-3-1-30
+      - libimath-3-1-29t64
+      - libdeflate0
+      - libzstd1
+      - libimagequant0
+      - libzopfli1
+      - liblcms2-2
+    cmake-parameters:
+      - -DCMAKE_INSTALL_PREFIX=/usr
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DLW_BRAND=Bonbon
+    prime:
+      - -usr/include
+      - -usr/lib/*/cmake
+      - -usr/lib/*/pkgconfig
+      - -usr/share/doc
+      - -usr/share/man
+      - -usr/share/lintian
+      - -usr/share/pkgconfig
+      - -**/*.a
+      - -**/*.la
+
+  gpu-2404:
+    after: [bonbon]
+    source: https://github.com/canonical/gpu-snap.git
+    plugin: dump
+    override-prime: |
+      craftctl default
+      ${CRAFT_PART_SRC}/bin/gpu-2404-cleanup mesa-2404
+    prime:
+      - bin/gpu-2404-wrapper
+
+  cleanup:
+    after: [bonbon, gpu-2404]
+    plugin: nil
+    build-snaps:
+      - core24
+      - kf6-core24
+    override-prime: |
+      set -eux
+      for snap in core24 kf6-core24; do
+        cd "/snap/$snap/current" && find . -type f,l -exec rm -rf "${CRAFT_PRIME}/{}" \;
+      done

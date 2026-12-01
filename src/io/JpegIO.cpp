@@ -18,7 +18,11 @@
 #include <csetjmp>
 #include <cstdio>
 #include <cstring>
+#ifdef _WIN32
+#include <QLibrary>
+#else
 #include <dlfcn.h>
+#endif
 #include <jpeglib.h>
 
 namespace codec {
@@ -76,7 +80,11 @@ JpegApi systemApi() {
 
 QString exeDir() {
     if (QCoreApplication::instance()) return QCoreApplication::applicationDirPath();
+#ifdef _WIN32
+    return QString();   // tests without a QCoreApplication rely on LW_JPEG_ENCODER_BUILD_DIR / LW_JPEG_ENCODER_DIR
+#else
     return QFileInfo(QStringLiteral("/proc/self/exe")).canonicalFilePath().section(QLatin1Char('/'), 0, -2);
+#endif
 }
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_UNDEFINED__)
@@ -85,6 +93,14 @@ QString exeDir() {
 #  if __has_feature(address_sanitizer) || __has_feature(undefined_behavior_sanitizer)
 #    define LW_SANITIZER_BUILD 1
 #  endif
+#endif
+
+#ifdef _WIN32
+#  define LW_JPEG_LIB(n) "lw-" n ".dll"
+#  define LW_JPEGLI_LABEL "jpegli (libjpeg8 API)"
+#else
+#  define LW_JPEG_LIB(n) "liblw-" n ".so"
+#  define LW_JPEGLI_LABEL "jpegli (libjpeg62 API)"
 #endif
 
 [[maybe_unused]] JpegApi loadApi(const char *file) {
@@ -98,6 +114,20 @@ QString exeDir() {
 #ifdef LW_JPEG_ENCODER_BUILD_DIR
     dirs << QStringLiteral(LW_JPEG_ENCODER_BUILD_DIR);
 #endif
+#ifdef _WIN32
+    // Windows binds each DLL's imports to the DLLs it was linked against, so the private libjpeg
+    // copies cannot clash with the system one (what RTLD_DEEPBIND buys on Linux).
+    QLibrary *h = nullptr;
+    for (const QString &d : dirs) {
+        const QString p = QDir::cleanPath(d + QLatin1Char('/') + QLatin1String(file));
+        if (!QFileInfo::exists(p)) continue;
+        auto *lib = new QLibrary(p);   // never unloaded, like the dlopen() handle
+        if (lib->load()) { h = lib; a.path = p; break; }
+        delete lib;
+    }
+    if (!h) return a;
+    auto sym = [&](const char *n) { return reinterpret_cast<void *>(h->resolve(n)); };
+#else
     void *h = nullptr;
     for (const QString &d : dirs) {
         const QString p = QDir::cleanPath(d + QLatin1Char('/') + QLatin1String(file));
@@ -118,6 +148,7 @@ QString exeDir() {
     }
     if (!h) return a;
     auto sym = [&](const char *n) { return dlsym(h, n); };
+#endif
 #define LW_SYM(field, name) a.field = reinterpret_cast<decltype(a.field)>(sym(name))
     LW_SYM(std_error, "jpeg_std_error");
     LW_SYM(create_compress, "jpeg_CreateCompress");
@@ -154,13 +185,13 @@ const JpegApi &api(int encoder) {
             // Private mozjpeg needs RTLD_DEEPBIND; ASan forbids it, and without it progressive encode can yield 0 bytes.
             apis[1] = JpegApi{};
 #else
-            apis[1] = loadApi("liblw-mozjpeg.so"); if (apis[1].ok) apis[1].version = QStringLiteral("mozjpeg 4.1.5");
+            apis[1] = loadApi(LW_JPEG_LIB("mozjpeg")); if (apis[1].ok) apis[1].version = QStringLiteral("mozjpeg 4.1.5");
 #endif
         } else {
 #ifdef LW_SANITIZER_BUILD
             apis[2] = JpegApi{};
 #else
-            apis[2] = loadApi("liblw-jpegli.so"); if (apis[2].ok) apis[2].version = QStringLiteral("jpegli (libjpeg62 API)");
+            apis[2] = loadApi(LW_JPEG_LIB("jpegli")); if (apis[2].ok) apis[2].version = QStringLiteral(LW_JPEGLI_LABEL);
 #endif
         }
     }

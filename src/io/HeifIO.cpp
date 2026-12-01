@@ -16,14 +16,18 @@ namespace codec {
 
 void heifInitPlugins() {
 #ifdef LW_HAVE_HEIF
-    static std::once_flag once;   // the Optimize estimate encodes on a worker thread too
-    std::call_once(once, [] {
+    // Once, thread-safely (the Optimize estimate encodes on a worker thread too). A function-local
+    // static rather than std::call_once: MinGW GCC 16's libstdc++ no longer exports the emutls
+    // __once_call symbols that GCC <= 15 headers inline, so call_once breaks the Windows build.
+    static const bool once = [] {
     if (qEnvironmentVariableIsEmpty("LIBHEIF_PLUGIN_PATH") && QCoreApplication::instance()) {
         const QString dir = QCoreApplication::applicationDirPath() + QStringLiteral("/../lib/libheif/plugins");
         if (QFileInfo(dir).isDir()) qputenv("LIBHEIF_PLUGIN_PATH", QDir(dir).absolutePath().toLocal8Bit());
     }
     heif_init(nullptr);
-    });
+    return true;
+    }();
+    (void)once;
 #endif
 }
 
