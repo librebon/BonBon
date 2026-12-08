@@ -91,7 +91,6 @@ private:
     int contentHeight(CollapsiblePanel *cp) const;
     int panelHeight(int i) const;
     int totalHeight() const;
-    CollapsiblePanel *nextExpanded(int after) const;
     bool event(QEvent *e) override;
     QList<CollapsiblePanel *> m_panels;
     QList<int> m_defaultStretch;

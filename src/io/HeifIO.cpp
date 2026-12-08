@@ -4,6 +4,7 @@
 #include "Codecs.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QStringList>
 #include <QFileInfo>
 #include <algorithm>
 #ifdef LW_HAVE_HEIF
@@ -21,8 +22,22 @@ void heifInitPlugins() {
     // __once_call symbols that GCC <= 15 headers inline, so call_once breaks the Windows build.
     static const bool once = [] {
     if (qEnvironmentVariableIsEmpty("LIBHEIF_PLUGIN_PATH") && QCoreApplication::instance()) {
-        const QString dir = QCoreApplication::applicationDirPath() + QStringLiteral("/../lib/libheif/plugins");
-        if (QFileInfo(dir).isDir()) qputenv("LIBHEIF_PLUGIN_PATH", QDir(dir).absolutePath().toLocal8Bit());
+        const QString appDir = QCoreApplication::applicationDirPath();
+        // Unix bundles (AppImage / tarball): <prefix>/bin + ../lib/libheif/plugins.
+        // Windows portable / installer: plugins sit beside the exe, in libheif/plugins.
+        const QStringList candidates = {
+#ifdef Q_OS_WIN
+            appDir + QStringLiteral("/libheif/plugins"),
+            appDir + QStringLiteral("/plugins/libheif"),
+#endif
+            appDir + QStringLiteral("/../lib/libheif/plugins"),
+        };
+        for (const QString &dir : candidates) {
+            if (QFileInfo(dir).isDir()) {
+                qputenv("LIBHEIF_PLUGIN_PATH", QDir(dir).absolutePath().toLocal8Bit());
+                break;
+            }
+        }
     }
     heif_init(nullptr);
     return true;

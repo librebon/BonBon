@@ -1,5 +1,5 @@
-# Official Snapcraft recipe for Bonbon 0.3.38.
-# Builds against the v0.3.38 tag. For a checkout that is not that tag,
+# Official Snapcraft recipe for Bonbon 0.3.39.
+# Builds against the v0.3.39 tag. For a checkout that is not that tag,
 # use the local-source variant (snapcraft has no --project-file flag):
 #   snap/build-local.sh
 #
@@ -9,7 +9,7 @@
 # the PopupSlider fix, so no extra snap workaround is required.
 name: bonbon
 title: Bonbon
-version: "0.3.38"
+version: "0.3.39"
 summary: Fireworks-style web image editor
 description: |
   Bonbon is a native image editor in the spirit of Macromedia Fireworks
@@ -56,7 +56,7 @@ parts:
     cmake-generator: Ninja
     source: https://github.com/librebon/BonBon.git
     source-type: git
-    source-tag: v0.3.38
+    source-tag: v0.3.39
     parse-info:
       - usr/share/metainfo/io.github.librebon.BonBon.metainfo.xml
     build-snaps:

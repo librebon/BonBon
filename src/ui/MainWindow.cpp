@@ -510,10 +510,54 @@ void MainWindow::buildMenus() {
     m_actions[QStringLiteral("file.save")]->setIcon(stdIcon(QStyle::SP_DialogSaveButton));
     m->addAction(act(QStringLiteral("file.saveas"), QStringLiteral("Save &As..."), QKeySequence(QStringLiteral("Ctrl+Shift+S")), withDoc([this](Document *d) { saveDocument(d, true); })));
     m->addAction(act(QStringLiteral("file.revert"), QStringLiteral("Re&vert"), {}, withDoc([this](Document *d) {
-        if (d->filePath.isEmpty()) return;
-        if (QMessageBox::question(this, QStringLiteral("Revert"), QStringLiteral("Discard all changes to %1?").arg(d->title())) != QMessageBox::Yes) return;
-        while (d->canUndo()) d->undo();
-        d->markClean();
+        const QString saved = !d->filePath.isEmpty() ? d->filePath : d->property("editablePng").toString();
+        if (saved.isEmpty()) return;   // never saved: nothing on disk to reload
+        if (QMessageBox::question(this, QStringLiteral("Revert"), QStringLiteral("Discard all changes and reload %1 from disk?").arg(d->title())) != QMessageBox::Yes) return;
+        QString err;
+        Document *loaded = nullptr;
+        if (brand::isNativeDocumentPath(saved)) {
+            loaded = lwd::load(saved, &err);
+        } else {
+            QStringList notes;
+            loaded = docio::open(saved, &err, &notes);
+        }
+        if (!loaded) {
+            QMessageBox::warning(this, QStringLiteral("Revert"), QStringLiteral("Could not reload %1:\n%2").arg(saved, err));
+            return;
+        }
+        DocumentView *view = nullptr;
+        for (int i = 0; i < m_tabs->count(); ++i) {
+            if (auto *v = qobject_cast<DocumentView *>(m_tabs->widget(i)); v && v->doc() == d) { view = v; break; }
+        }
+        const double zoom = view && view->canvas() ? view->canvas()->zoom() : 1.0;
+        const QPointF center = view && view->canvas() ? view->canvas()->docCenter() : QPointF();
+        const QString keepPath = d->filePath;
+        const QString keepUntitled = d->untitledName;
+        const QVariant keepPng = d->property("editablePng");
+        const QVariant keepImported = d->property("importedFrom");
+        d->s = loaded->s;
+        d->grid = loaded->grid;
+        d->guides = loaded->guides;
+        d->savedSelections = loaded->savedSelections;
+        d->toolEnv = loaded->toolEnv;
+        d->exportOptions = loaded->exportOptions;
+        d->paneOptions = loaded->paneOptions;
+        d->selectedPane = loaded->selectedPane;
+        d->curFrame = loaded->curFrame;
+        d->curLayer = loaded->curLayer;
+        d->selection.clear();
+        d->clearPixelSelection();
+        d->enteredGroup = 0;
+        d->filePath = keepPath;
+        d->untitledName = keepUntitled;
+        d->setProperty("editablePng", keepPng);
+        d->setProperty("importedFrom", keepImported);
+        delete loaded;
+        d->resetHistory(QStringLiteral("Revert"));
+        d->markClean();   // grid/guide edits set m_viewDirty, which resetHistory does not clear
+        if (view && view->canvas()) view->canvas()->setView(zoom, center);
+        updateTitle();
+        updateActions();
     })));
     m->addSeparator();
     m->addAction(act(QStringLiteral("file.import"), QStringLiteral("&Import..."), QKeySequence(QStringLiteral("Ctrl+R")), [this] { fileImport(); }));
@@ -1343,6 +1387,9 @@ DocumentView *MainWindow::addDocument(Document *doc) {
     connect(doc, &Document::historyChanged, this, [this] { updateTitle(); updateActions(); });
     connect(doc, &Document::selectionChanged, this, &MainWindow::updateActions);
     connect(view->canvas(), &Canvas::openDocumentRequested, this, [this](const QString &path) { openFile(path); }, Qt::QueuedConnection);
+    connect(view->canvas(), &Canvas::importNotes, this, [this](const QString &fileName, const QStringList &notes) {
+        showNotes(QStringLiteral("Import"), QStringLiteral("%1 was imported with these approximations:").arg(fileName), notes);
+    });
     connect(view->canvas(), &Canvas::editSymbolRequested, this, [this, doc](quint64 id) { editSymbol(doc, id); });
     connect(view->canvas(), &Canvas::contextMenuRequested, this, [this](QPoint global) { showCanvasContextMenu(global); });
     connect(view->canvas(), &Canvas::cursorMoved, this, [this](QPointF p) {
@@ -1466,7 +1513,7 @@ void MainWindow::updateActions() {
     static const QStringList needDoc = {
         QStringLiteral("file.close"), QStringLiteral("file.save"), QStringLiteral("file.saveas"), QStringLiteral("file.export"),
         QStringLiteral("file.exportpreview"), QStringLiteral("file.exporthtml"), QStringLiteral("file.exportfavicons"),
-        QStringLiteral("file.import"), QStringLiteral("file.exportslices"), QStringLiteral("file.exportimagemap"),
+        QStringLiteral("file.exportslices"), QStringLiteral("file.exportimagemap"),
         QStringLiteral("edit.insertframe"), QStringLiteral("edit.paste"), QStringLiteral("edit.pasteinplace"),
         QStringLiteral("select.all"), QStringLiteral("select.none"),
         QStringLiteral("select.inverse"), QStringLiteral("select.quickmask"),
@@ -1547,7 +1594,7 @@ void MainWindow::updateActions() {
     en("select.none", sel || pix);
     en("view.fitsel", sel || pix);
     en("file.exportselarea", pix);
-    en("file.revert", has && !d->filePath.isEmpty());
+    en("file.revert", has && (!d->filePath.isEmpty() || !d->property("editablePng").toString().isEmpty()));
     en("select.feather", pix);
     en("select.expand", pix);
     en("select.contract", pix);
@@ -1645,7 +1692,6 @@ void MainWindow::updateActions() {
     }
     syncWebFeatureUi();
 }
-
 
 bool MainWindow::maybeSave(Document *doc) {
     if (m_symbolEdits.contains(doc)) { pushSymbolEdit(doc); return true; } // edits are already in the parent

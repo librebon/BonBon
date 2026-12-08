@@ -79,21 +79,18 @@ private slots:
         QCoreApplication::processEvents();
         auto *ptr = w.findChild<FlyoutToolButton *>(QStringLiteral("tool_Pointer"));
         QVERIFY2(ptr, "Pointer should be a flyout (Select Behind) with a chevron");
-        QVERIFY(!ptr->chevronOnHover());
         QVERIFY(ptr->flyout());
         QStringList items;
         for (QAction *a : ptr->flyout()->actions()) items << a->objectName();
         QVERIFY(items.contains(QStringLiteral("flyoutItem_SelectBehind")));
         auto *pen = w.findChild<FlyoutToolButton *>(QStringLiteral("tool_Pen"));
         QVERIFY(pen);
-        QVERIFY(!pen->chevronOnHover());
         QStringList pitems;
         for (QAction *a : pen->flyout()->actions()) pitems << a->objectName();
         QVERIFY(pitems.contains(QStringLiteral("flyoutItem_VectorPath")));
         QVERIFY(pitems.contains(QStringLiteral("flyoutItem_RedrawPath")));
         auto *blur = w.findChild<FlyoutToolButton *>(QStringLiteral("tool_Blur"));
         QVERIFY(blur);
-        QVERIFY(!blur->chevronOnHover());
     }
 
     void selectBehindCyclesStack()

@@ -159,7 +159,6 @@ void Stroke::begin(const QImage &target, const Params &p) {
     m_engineHasLast = false;
     m_engineLast = QPointF();
     m_enginePaintedN = 0;
-    m_ckpts.clear();
 }
 
 void Stroke::end() {
@@ -175,7 +174,6 @@ void Stroke::end() {
     m_engineLastWasFull = false;
     m_engineHasLast = false;
     m_engineLast = QPointF();
-    m_ckpts.clear();
     stroke::releaseUnderSampleCache();
 }
 
@@ -228,8 +226,6 @@ void Stroke::grow(QPoint shift, QSize size) {
             m_engineLast += QPointF(shift);
         if (!m_enginePathBounds.isEmpty())
             m_enginePathBounds.translate(shift.x(), shift.y());
-        for (EngineCkpt &ck : m_ckpts)
-            ck.rect.translate(shift);
     };
     auto copyMask = [&](QVector<float> &nm, int dw, int dh) {
         nm = QVector<float>(dw * dh, 0.f);
@@ -802,33 +798,6 @@ void Stroke::paintEngine(bool full) {
     m_engineLastWasFull = full;
     m_enginePending = false;
     m_enginePaintedN = m_enginePath.elementCount();
-    if (full)
-        m_ckpts.clear();
-}
-
-void Stroke::takeEngineCheckpoint()
-{
-    if (m_enginePaint.isNull() || m_engineLastDirty.isEmpty()) return;
-    const int idx = m_enginePath.elementCount();
-    if (!m_ckpts.isEmpty() && m_ckpts.last().index == idx) return;
-    EngineCkpt ck;
-    ck.index = idx;
-    // Snapshot only a local window around the latest paint. Copying the
-    // accumulated dirty union grew with stroke length (O(n) per checkpoint).
-    QRect window = m_engineLastDirty;
-    if (m_engineHasLast || !m_enginePath.isEmpty()) {
-        const QPointF cur = m_enginePath.isEmpty() ? m_engineLast : m_enginePath.currentPosition();
-        constexpr int rad = 256;
-        window = window.united(QRect(int(std::floor(cur.x())) - rad,
-                                     int(std::floor(cur.y())) - rad,
-                                     rad * 2, rad * 2));
-    }
-    ck.rect = window.intersected(m_enginePaint.rect());
-    if (ck.rect.isEmpty()) return;
-    ck.tile = m_enginePaint.copy(ck.rect);
-    m_ckpts.append(std::move(ck));
-    while (m_ckpts.size() > 12)
-        m_ckpts.removeFirst();
 }
 
 QRect Stroke::dwell()

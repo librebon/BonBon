@@ -171,10 +171,6 @@ private:
     bool m_enginePending = false;
     bool m_engineLastWasFull = false;
     bool m_previewSense = false;
-    struct EngineCkpt { int index = 0; QRect rect; QImage tile; };
-    QVector<EngineCkpt> m_ckpts;
-    void takeEngineCheckpoint();
-    void clearEngineCheckpoints() { m_ckpts.clear(); }
 };
 
 // One-off fill of a coverage mask (Alpha8, the image's size) -- the Paint Bucket.

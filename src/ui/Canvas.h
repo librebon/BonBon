@@ -113,6 +113,8 @@ signals:
     void cursorMoved(QPointF docPos);
     void viewChanged();
     void openDocumentRequested(const QString &path);
+    // LIB-16: approximation notes from a canvas drop that used the File > Import importers
+    void importNotes(const QString &fileName, const QStringList &notes);
     void editSymbolRequested(quint64 symbolId);
     // right click: the object under the pointer is selected first (MainWindow shows the menu)
     void contextMenuRequested(QPoint globalPos);
@@ -244,8 +246,6 @@ private:
     void paintCanvasBackdrop(QPainter &p, const QRect &wr);
 public:
     int partialRenders() const { return m_partialRenders; }   // tests
-    // Live stroke layer (image space of the paint target). For mid-vs-final tests.
-    QImage liveStrokeImage() const { return m_liveLayer; }
     QRectF liveStrokeDocRect() const;
     // Block until an in-flight full-path live job is applied (tests).
     void waitLiveStroke();
@@ -260,6 +260,14 @@ private:
     mutable QVector<double> m_tgtX, m_tgtY;   // cached for the current drag
     mutable bool m_tgtValid = false;
     mutable QVector<double> m_snapX, m_snapY;
+    // LIB-15: the smart guide lines as last painted (document coords), so that a line that moves or
+    // disappears is repainted where it was (the lines span the whole view, partial updates don't cover them)
+    QVector<double> m_snapPaintedX, m_snapPaintedY;
+    bool m_snapPaintedOn = false;
+    double m_snapPaintedZoom = 1.0;      // view transform the painted lines were drawn with
+    QPointF m_snapPaintedOrigin;
+    void invalidateSmartGuides();
+    QRegion smartGuideRegion(const QVector<double> &xs, const QVector<double> &ys, double zoom, QPointF origin) const;
     bool m_noSnap = false;
     QPointF m_pressDoc, m_lastDoc, m_hoverDoc;
     QRect m_lastCursorView;

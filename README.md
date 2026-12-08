@@ -1,15 +1,89 @@
-# BonBon / Libreworks
-
-BonBon is a native Linux image editor for web graphics. It follows the look
-and workflow of Macromedia Fireworks MX 2004 and adds modern formats: WebP, AVIF,
-JPEG XL, HEIC, APNG, animated GIF/WebP/AVIF/JXL, layered PSD / OpenRaster / GIMP XCF, SVG, PDF,
-camera RAW, HDR (OpenEXR / Radiance), GPU textures (DDS / KTX2), icons (ICO / CUR / ICNS) and more.
+# Bonbon
+**Bonbon** is a native image editor for web graphics — a Macromedia Fireworks MX 2004
+clone with a light confectionery flavour. It keeps the Macromedia-era tools, panels and
+shortcuts, and adds modern formats: WebP, AVIF, JPEG XL, HEIC, APNG, animated
+GIF/WebP/AVIF/JXL, layered PSD / OpenRaster / GIMP XCF, SVG, PDF, camera RAW, HDR
+(OpenEXR / Radiance), GPU textures (DDS / KTX2), icons (ICO / CUR / ICNS) and more.
 
 It is written in C++17 with Qt 6 Widgets. It is not affiliated with Adobe or Macromedia.
 
-![BonBon main window](data/screenshots/01-main.png)
+The same source tree still builds the **Libreworks** brand (`make` / `make libreworks`):
+the same editor, the classic orange Lw mark, and `.lwd` as the native document extension.
+The two install side by side with no file conflicts. Bonbon's native extension is `.bon`
+(identical contents and format IDs to `.lwd`; MIME `application/x-bonbon`). It still opens
+`.lwd`. The on-disk payload stays `application/x-libreworks` inside the ZIP.
+
+![Bonbon main window](data/screenshots/01-main.png)
 
 ## Features
+
+### A Fireworks-style workspace
+
+The default look is the pink **Bonbon** theme. Classic is the light grey Macromedia-era theme (a custom stylesheet, not Fusion). Combo boxes and spin boxes draw their own small dark arrows (normal, hover, open and greyed when disabled). Tabs (Preferences, Export Preview, panels, documents) draw no dotted focus rectangle around the selected label in any theme; the tab bar still takes keyboard focus and the arrow keys switch tabs.
+* **Tools** panel docked on the left. Every tool works; tools that share a slot open a flyout:
+  * Select: Pointer, Subselection, Scale, Crop.
+  * Bitmap: Marquee, Oval Marquee, Lasso, Polygon Lasso, Magic Wand, Brush, Pencil, Eraser, Blur/Sharpen/Dodge/Burn/Smudge, Rubber Stamp, Healing Brush, Spot Healing Brush, Content-Aware Remove, Eyedropper, Paint Bucket, Gradient.
+  * Vector: Line, Pen, Rectangle, Ellipse, Polygon (polygon or star) and the 16 Auto Shapes, Text, Knife, Freeform, Reshape Area.
+  * Web: Slice, Hotspot (rectangle, circle, polygon), hide/show slices.
+  * Colors: stroke/fill wells, no stroke/no fill, swap (X), default (D).
+  * View: Hand, Zoom.
+  * Single-key shortcuts as in Fireworks: V, A, Q, C, M, L, W, B, Y, E, I, K, J, N, P, U, T, H, Z, and so on.
+  * **[ / ]** make the current tip smaller / larger: Brush, Pencil, Eraser, Blur/Sharpen/Dodge/Burn/Smudge, Rubber Stamp, Healing, Freeform/Reshape Area, and the stroke width of the vector tools. With the Pointer and vector objects selected they change the selected strokes. The step is 1 px below 10 px and about 10% above, clamped to 1–1000 px. **Shift+[ / ]** lower / raise the tip softness (Edge) in 10% steps. The Property Inspector field and the brush cursor ring update as you press; holding the key is one undo step; the keys do nothing while a text or number field has focus.
+  * Flyouts: a button with a small dark triangle in its bottom-right corner holds more tools. Click the triangle, press and hold the button (about 150 ms; adjustable in Preferences > Editing), press and drag off it, or right-click it to open the flyout. You can keep the button held, drag onto a tool and release to pick it in one gesture, or click an item once the menu is open. It lists each tool with its icon and shortcut, with the current one in bold. Picking one selects it and the button keeps that tool. Pressing a shared shortcut again (R, G, J…) cycles through the group.
+
+  ![Blur flyout](docs/flyout.png)
+* **Property Inspector** docked at the bottom. It is context sensitive:
+  * Document: canvas colour, Canvas Size, Image Size, Fit Canvas.
+  * Object: name, W/H/X/Y, fill category (solid, web dither, pattern, every gradient kind) with Edit, fill edge (Hard / Anti-Alias / Feather), texture and amount, stroke colour/tip/category/alignment, rectangle roundness, opacity, blend mode, and the Live Effects stack (add from category menus, remove, edit, enable, reorder).
+  * Text: font, size (pop-up slider 1–200 with presets; type up to 2000), bold/italic/underline, alignment, kerning, leading, horizontal scale and baseline shift (all slider fields), and the Fireworks anti-alias menu: No / Crisp / Strong / Smooth / System. Anti-aliasing really changes the rendered edges (see `features_test`).
+  * Web objects: link, alt, target, behaviour (rollover, swap image), per-slice export format.
+  * **Tool options**, laid out like Fireworks MX 2004 (label/field pairs in three-row columns). Every tool has its own page and every control does something; each tool keeps its own size, edge, shape, opacity, blend and texture, saved between sessions:
+    * Brush: stroke category, size, edge, tip shape, texture and amount, opacity, blend, preserve transparency, stroke target. Pencil: size, anti-alias, auto erase, preserve transparency, opacity, blend, stroke target. Eraser: tip and opacity.
+    * Blur/Sharpen: tip and intensity. Dodge/Burn: tip, range and exposure. Smudge: tip, pressure, smudge colour, use entire document. Rubber Stamp: tip, aligned, use entire document, opacity, blend. Healing / Spot Healing: tip and mode (plus aligned and entire document for Healing).
+    * Marquee: style (Normal / Fixed Ratio / Fixed Size, W/H) and edge (Hard / Anti-Alias / Feather + amount). Lasso, Polygon Lasso: edge. Magic Wand: tolerance, edge, contiguous.
+    * Paint Bucket: tolerance, fill selection only, fill selected object, fill edge, texture, opacity, blend. Gradient: kind, editable colour ramp, fill selected object, edge, texture. Eyedropper: 1 pixel, 3×3 or 5×5 average.
+    * Line, Pen, Rectangle (roundness), Ellipse, Polygon (sides, polygon/star, point angle or automatic): stroke width, kind, stroke/fill on, fill edge.
+    * Text: font, size, colour, bold/italic/underline, alignment, anti-alias, kerning, leading, horizontal scale, baseline shift.
+    * Freeform / Reshape Area: size, strength, use pressure. Crop: W/H/X/Y of the crop box, Apply / Cancel. Slice, Hotspot: link, alt and target for new objects (Hotspot also switches rectangle / circle / polygon).
+
+    ![Dodge tool options](docs/tool-options-dodge.png)
+
+    ![Smudge tool options](docs/tool-options-smudge.png)
+  * **Pop-out slider fields** as in Fireworks: numeric fields (opacity, edge, size, tolerance, quality, effect settings, frame delay, dialog values…) have a small arrow that opens a slider; type a value or drag. A slider drag is one undo step.
+
+    ![Pop-out slider](docs/popup-slider.png)
+* Collapsible panels on the right:
+  * **Optimize**: presets, format, quality, lossless, colours, palette, dither amount, GIF / PNG 8 **Loss** (lossy palette images: higher values give smaller files with some noise), the **colour table** of GIF and PNG 8 output, PNG type / transparency / 16-bit / interlace / compression / **Tiny compression** / Editable, JPEG encoder / progressive / Huffman optimisation / subsampling / smoothing / sharpen colour edges / metadata, BMP bit depth and RLE, icon sizes and cursor hotspot, DDS / KTX2 block format / mipmaps / zstd, EXR compression / half float, PCX 8-bit, Netpbm Binary/ASCII, TIFF compression / bit depth / alpha / multi-page, TGA RLE / 24 or 32-bit / origin, animated, matte, and a live size estimate (with the Tiny saving).
+  * **Layers**: add, duplicate, delete, reorder, show/hide, lock, rename, share across frames, with object thumbnails. The Web Layer holds slices and hotspots.
+  * **Frames**: add, duplicate, delete, delay, loop count, play/stop, onion skinning.
+  * **History**: click a step to jump to it.
+  * **Align**: align and distribute, to the selection or to the canvas.
+  * **Styles**: 24 built-in styles; save your own (saved to `~/.config/bonbon/styles.json`, or `~/.config/libreworks/styles.json` in a Libreworks build), apply, rename, delete.
+  * **Library**: graphic, animation and button symbols.
+
+* **Original / Preview / 2-Up / 4-Up** tabs. The tab row keeps a fixed size (no scroll arrows or shrinking text when the window narrows), and document tabs are never elided. Preview runs the real encoder with the Optimize settings and decodes the result, so you see the actual artefacts, file size and download time. Each 4-Up pane keeps its own settings; click one to make it current. Previews zoom with the keyboard (Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+1) and the mouse (Ctrl+wheel, Zoom tool), and so does the Export Preview dialog. The transparency checkerboard, image and frame share one pixel-snapped rectangle, so no checker sliver shows at the image edge at any zoom.
+
+The 4-Up optimisation view (Original, current settings, and two alternatives):
+
+![4-Up view](docs/screenshot-4up.png)
+* **Zoom field** in the status bar: click it for a Fireworks-style popup (6%–6400%, Fit All, Fit Selection, current level checked), or type a level such as 137 and press Enter. It acts on the canvas or on the preview panes.
+* **Edit > Preferences** (Ctrl+U): undo steps, **undo memory** (bitmap memory the undo history may hold, 64–65536 MB, default 1024; over it the oldest steps are dropped, the last one always stays undoable), default stroke/fill colours, HDR tone mapping (Clamp / Reinhard / ACES filmic / auto exposure) and exposure, mouse highlight, highlight/selection colours, pick distance, brush-size and precise cursors, interpolation, grid size/colour, transparency checkerboard, flyout hold time, **Pop-up slider orientation** (Preferences > Editing: *Vertical*, the default, like Fireworks' vertical sliders, or *Horizontal*; vertical: drag up to increase, the knob opens level with the field's triangle and the pop-up is kept on screen; applies at once to every slider field, even an open one; saved in the settings), and two separate canvas frame options, **Canvas drop shadow** and **Canvas border**. Both are **off by default** (Fireworks MX 2004 draws the canvas flat on the pasteboard) and apply to the canvas and the preview panes. **File > Open Recent**.
+* **Grid, guides and rulers** (View menu): a per-document grid (Edit Grid: size, colour; 1 px grids work), rulers (Ctrl+Alt+R) from which you drag out guides, Show / Lock / Edit Guides, and Snap to Grid / Snap to Guides. Grid and guides are saved in the `.lwd` file.
+* **Smart snapping**: moving or resizing objects and dragging the crop box snap to the canvas edges and centre lines and to other objects' edges and centres (within 6 screen pixels), with two-tone guide lines. Hold Ctrl to suspend it. View > Snap to Canvas Edges / Snap to Objects (saved).
+* **Overlays stay readable on any background**: selection outlines are two-tone with a halo, the marquee, lasso, zoom and crop boxes use black/white marching ants, handles are white with a dark border, and the brush size ring is drawn black and white.
+* **Themes** (Preferences > Themes, [all themes](docs/themes.png)): **Bonbon** (the default in a Bonbon build; a light pink theme with seed/accent `#c23b7a`; GNOME-Wine toolbar icons hue-shift to that accent), Macromedia Classic (the default in a Libreworks build), Light, Dark, Midnight, Graphite, Studio 8, Solarized Dark, Solarized Light, Nord, Synthwave, Pink, Pink Night and High Contrast. The Bonbon theme is also selectable in a Libreworks build. Changes apply live while the dialog is open, and Cancel reverts them. **Follow system** tracks the desktop's light/dark setting: your theme is kept when it matches, otherwise it switches to its counterpart (Solarized Light ↔ Dark, Pink ↔ Pink Night) or to Dark or Classic. You can override the accent colour and the pasteboard colour. Icons, rulers, panels and disabled text are re-inked for each theme (only the ink is recoloured; coloured icon details keep their colours). Every theme is tested for WCAG contrast (text at least 4.5:1, borders and icons at least 3:1). `--theme <id>` picks a theme for one session.
+  * **Custom from colour**: pick a seed colour (colour picker or hex field) and Bonbon builds an OKLCH tonal palette from it, in Light, Dark or Auto (follows the desktop) mode, with a **Vibrancy** slider from greyish to saturated. Text, borders and icons are pushed along the lightness axis until they reach the contrast minimums, so any seed is readable. The preview is live and the theme is saved in the settings. **Save as...** keeps it under a name; saved themes can be renamed, deleted, and exported to / imported from JSON. `--theme seed:#rrggbb[:light|dark|auto[:vibrancy]]` tries a seed for one session (`tools/make-themes-png.py` regenerates `docs/themes.png` with three such examples).
+* **Transform**: Free Transform (Ctrl+T) with a rotate handle, a movable centre point, Shift for 15° steps and an exact angle field. Skew, Distort and Perspective tools are in the Scale flyout. Modify > Transform > Numeric Transform scales, resizes or rotates by exact values, and Remove Transformations resets them. Transforms are non-destructive for rectangles, ellipses, text, bitmaps and symbol instances, and are saved in the .lwd. Rotate Canvas takes any angle.
+* Full menus (File, Edit, View, Select, Modify, Text, Commands, Filters, Window, Help) with Fireworks-style shortcuts, and no two commands share a shortcut. Help > Keyboard Shortcuts lists them. One change from Fireworks: Hue/Saturation is **Ctrl+Alt+U**, because Ctrl+U is Preferences, as in Fireworks MX 2004.
+* Runs on X11 and Wayland.
+
+* **Bonbon window icon**: the Alt-Tab / taskbar icon is the Bn brand artwork (all hicolor sizes embedded). `brand.qrc` is forced into the link with `qInitResources_brand()` so the static library can no longer drop it. Bonbon never falls back to the orange Lw mark.
+* **Bundled GNOME-Wine icons**: the toolbar, menus, zoom field and other standard icons no longer come from the desktop theme (or Qt's grey fallbacks). Bonbon embeds a freedesktop subset of the GNOME-Wine / GNOME-Colors theme (GPLv2+) and maps every `QStyle::standardIcon` / `QIcon::fromTheme` call to those names. The `.deb` and the AppImage therefore look the same.
+* **Per-theme hue shift**: coloured pixels of the wine-red palette are shifted to the current interface theme's accent (and brightened slightly on dark themes); neutral greys stay grey. Switching theme updates icons live (icon refresh ~5 ms; full prefs apply still ~300 ms).
+* **Preferences > General > Use system icon theme**: off by default. When on, restores the previous system/`standardIcon` behaviour. The setting applies live and is included in settings import/export.
+* Custom Fireworks-style Tools panel icons are unchanged.
+
+### Shortcuts, tools and details
 
 * **Keyboard prefs tree**: Preferences > Keyboard opens with only **Tools** expanded. Menu Commands (and all nested submenus), Miscellaneous, Modifiers and other categories stay collapsed. The same default applies after switching sets, Restore Defaults or Import, unless you expanded something earlier in that Preferences session. Selection and scroll start at the top of Tools.
 
@@ -22,25 +96,19 @@ It is written in C++17 with Qt 6 Widgets. It is not affiliated with Adobe or Mac
 * **Auto-fork updates Current set immediately**: adding/removing/reordering a shortcut while a built-in set is selected refreshes the Current set combo the same way Duplicate does — the new “Libreworks (custom)” / “Bonbon (custom)” entry is added and selected at once, with Rename and Delete enabled (no OK/reopen).
 * **First shortcut in tooltips**: tooltips, flyouts and labels show only the first listed shortcut and update live after apply / set switch; Preferences > Keyboard lists all of them and can **Make primary** / Move up / Move down.
 * **Liquify / panel rename** registered in the shortcut catalog (`liquify.*`, `panels.rename`); Rename’s F2 is no longer hardcoded outside the registry.
-* **Keyboard prefs scrollbar**: command tree scrollbar is draggable at the top (splitter/overlap fix).
-* **Bonbon window icon**: Alt-Tab / taskbar uses the Bn artwork; `brand.qrc` is forced into the link with `qInitResources_brand()`.
 
 * **Bonbon window icon**: the Alt-Tab / taskbar icon is the Bn brand artwork (all hicolor sizes embedded). `brand.qrc` is forced into the link with `qInitResources_brand()` so the static library can no longer drop it. Bonbon never falls back to the orange Lw mark.
 
-* **Bonbon brand**: `make bonbon` (or `-DLW_BRAND=Bonbon` / `-DBRAND=bonbon`) builds a fully re-branded binary named `bonbon` with its own icon, desktop file, QSettings organisation, About text and packages (`bonbon_<version>_amd64.deb`, `Bonbon-<version>-x86_64.AppImage`, `bonbon-<version>-Linux.tar.gz`). Libreworks and Bonbon install side by side with no file conflicts. Bonbon's native document extension is `.bon` (identical contents and format IDs to `.lwd`; MIME `application/x-bonbon`). It still opens `.lwd`. The on-disk payload stays `application/x-libreworks` inside the ZIP.
-* **Bonbon theme**: a built-in light pink theme (seed/accent `#c23b7a`) named **Bonbon**. Selectable in Libreworks; the default on first run and Restore Defaults in the Bonbon build. GNOME-Wine toolbar icons hue-shift to the pink accent.
-* **Makefile**: `make` / `make libreworks`, `make bonbon`, `make package`, `make bonbon-package`, `make test`, `make clean`.
-
-* **Bundled GNOME-Wine icons**: the toolbar, menus, zoom field and other standard icons no longer come from the desktop theme (or Qt's grey fallbacks). Libreworks embeds a freedesktop subset of the GNOME-Wine / GNOME-Colors theme (GPLv2+) and maps every `QStyle::standardIcon` / `QIcon::fromTheme` call to those names. The `.deb` and the AppImage therefore look the same.
+* **Bundled GNOME-Wine icons**: the toolbar, menus, zoom field and other standard icons no longer come from the desktop theme (or Qt's grey fallbacks). Bonbon embeds a freedesktop subset of the GNOME-Wine / GNOME-Colors theme (GPLv2+) and maps every `QStyle::standardIcon` / `QIcon::fromTheme` call to those names. The `.deb` and the AppImage therefore look the same.
 * **Per-theme hue shift**: coloured pixels of the wine-red palette are shifted to the current interface theme's accent (and brightened slightly on dark themes); neutral greys stay grey. Switching theme updates icons live (icon refresh ~5 ms; full prefs apply still ~300 ms).
 * **Preferences > General > Use system icon theme**: off by default. When on, restores the previous system/`standardIcon` behaviour. The setting applies live and is included in settings import/export.
 * Custom Fireworks-style Tools panel icons are unchanged.
 
 * **Paste at mouse location**: Preferences checkbox (off by default). When on, Paste (shortcut or Edit menu) centres objects, images and multi-object pastes on the mouse pointer if it is over the canvas; otherwise placement is unchanged. Paste in Place is unaffected.
 * **Every shortcut is configurable**: nudge (and Shift-nudge), Delete/Clear, Escape/Enter tool commits, temporary Space-pan, zoom keys, tool keys (including shared cycling keys such as R for Blur/Sharpen/…), colour swap (X) and the rest that used to be hardcoded in the canvas now live in the shortcut registry under Miscellaneous / Tools. Preferences > Keyboard and Help > Keyboard Shortcuts list them; each can have several bindings and can be cleared. Tooltips and flyout menus update live when a tool key is rebound. Pure drag-time modifiers (Shift constrain, Alt from-centre, Ctrl snap / no-snap, and the rest) stay as modifiers — listed under **Modifiers (not editable)** in Help and the Keyboard tab, with a short note.
-* **Editing the built-in set auto-forks**: changing any shortcut while the Libreworks (default) set is active creates **Libreworks (custom)** (or **Libreworks (custom 2)**, … if that name exists), switches to it and applies the edit. The key-capture field and + / − stay enabled; only Rename / Delete stay off for the built-in set. A note explains the fork. Custom sets remain renameable.
+* **Editing the built-in set auto-forks**: changing any shortcut while the built-in “Bonbon (default)” or “Libreworks (default)” set is active creates **Bonbon (custom)** or **Libreworks (custom)** (or **Bonbon (custom 2)** / **Libreworks (custom 2)**, … if that name exists), switches to it and applies the edit. The key-capture field and + / − stay enabled; only Rename / Delete stay off for the built-in set. A note explains the fork. Custom sets remain renameable.
 * Conflict reassignment, live apply, settings import/export and the HTML export cover the newly registered actions.
-* **Per-document tool environment**: brush/pencil/eraser size and tip, softness, opacity, blend, two-colour Pencil colours, stroke category/type, fill/stroke colours and gradient choices, magic wand tolerance, text tool font/size, shape settings, Path Scrubber mode, the active tool and the rest of the working tool state are stored in the `.lwd` (format version 5). New documents and opened non-`.lwd` files start from the built-in defaults; switching tabs restores that document's state. Changing tool options does **not** mark the document dirty (as in Fireworks). **Preferences > General > Carry tool settings between documents** (off by default) keeps the last-used tool environment globally in QSettings instead: new canvases inherit it, and opening a `.lwd` that has saved tool state still wins and then updates that carried state. Application Preferences (theme, shortcuts, font folders, slider orientation, Shift fine speed, panel layout, recent files) stay global. Older `.lwd` files load with defaults.
+* **Per-document tool environment**: brush/pencil/eraser size and tip, softness, opacity, blend, two-colour Pencil colours, stroke category/type, fill/stroke colours and gradient choices, magic wand tolerance, text tool font/size, shape settings, Path Scrubber mode, the active tool and the rest of the working tool state are stored in the native document (`.bon` / `.lwd`, format version 5). New documents and opened non-native files start from the built-in defaults; switching tabs restores that document's state. Changing tool options does **not** mark the document dirty (as in Fireworks). **Preferences > General > Carry tool settings between documents** (off by default) keeps the last-used tool environment globally in QSettings instead: new canvases inherit it, and opening a `.bon` or `.lwd` that has saved tool state still wins and then updates that carried state. Application Preferences (theme, shortcuts, font folders, slider orientation, Shift fine speed, panel layout, recent files) stay global. Older `.lwd` files load with defaults.
 * **Effects ‘+’ button**: the Property Inspector Add Live Effect button no longer shows a menu-indicator arrow; a click still opens the effects menu.
 * **Wider font popups**: every font combo (Property Inspector, Text tool options, Find & Replace) opens a popup sized to the widest family name as rendered in its preview face, at least 2.3× the combo width and capped to the screen. The combo's own width is unchanged.
 * **Magic Wand samples the active bitmap only**: like Fireworks, the Magic Wand (and Select Similar) flood from the selected / topmost bitmap's own pixels via the shared canvas↔bitmap mapping, so text or other objects sitting above no longer cut their outline into the selection. **Sample all layers** on the Magic Wand Property Inspector page (off by default) restores the old flattened-canvas behaviour.
@@ -51,26 +119,24 @@ It is written in C++17 with Qt 6 Widgets. It is not affiliated with Adobe or Mac
 * **Black, White gradient default**: choosing a gradient fill type starts from the Black, White preset (and the gradient editor highlights that preset when the stops match).
 * **File > Export Selected...**: opens Export Preview with only the current selection rendered and cropped to its ink bounds (like Export Area). Disabled when nothing is selected.
 * **Stroke Category + Type**: the Property Inspector and tool options show a Category list and a Type list (Air Brush Basic / Textured, Calligraphy Bamboo / Quill / …), matching Fireworks. Existing `.lwd` keys still load; a bare category name maps to its first type. Brush tool tips add the same second level (distinct parameters per tip).
-* **Preferences > Keyboard**: Fireworks-style shortcut sets (Current set with Duplicate / Rename / Delete; the built-in Libreworks set is read-only), Menu / Tools / Miscellaneous trees, multiple shortcuts per action with + / − and a key-capture field, conflict detection with reassign, saved and applied live.
+* **Preferences > Keyboard**: Fireworks-style shortcut sets (Current set with Duplicate / Rename / Delete; the built-in Bonbon or Libreworks set is read-only), Menu / Tools / Miscellaneous trees, multiple shortcuts per action with + / − and a key-capture field, conflict detection with reassign, saved and applied live.
 * **Help > Keyboard Shortcuts**: shows the current (customised) shortcuts, including several per command, grouped by Menu / Tools / Misc, with **Export as HTML...** and **Configure...** (opens Preferences on the Keyboard tab).
 * **Export / Import Settings**: next to Restore Defaults; writes or reads a `.lwprefs` INI with all preferences, shortcut sets and font folders, applied live on import.
-* **Wider font dropdown**: every font combo's popup list is about 2.3× the combo width (capped to the screen) so long family names show; the combo itself stays the same width.
 * **Font sources**: Preferences > General > Fonts has *Use system fonts* (on by default) and *Use custom fonts* with a folder picker (recursive `.ttf` / `.otf` / `.ttc` / `.pfb`). Both may be on; turning both off warns and keeps system fonts. Custom fonts load through `QFontDatabase::addApplicationFont` and refresh live.
 
-* **Shift fine control speed in Preferences**: Edit > Preferences > Editing > *Shift fine control speed* (next to the pop-up slider orientation) sets how fast a pop-up slider moves while Shift is held, from 5% to 100% of the normal speed (default 33%). It applies to Shift-dragging every slider field, and to Shift + mouse wheel and Shift + Up / Down on decimal fields, whose step is scaled by the same percentage (never below the field's smallest unit, e.g. 0.01 on a two-decimal field). Whole-number fields keep Shift + Up / Down = 10 steps. Pressing or releasing Shift mid-drag still never makes the value jump, and the setting is saved and takes effect at once, without a restart (even on a pop-up that is open).
+* **Shift fine control speed in Preferences**: Edit > Preferences > Editing > *Shift fine control speed* (next to the pop-up slider orientation) sets how fast a pop-up slider moves while Shift is held, from 5% to 100% of the normal speed (default 33%). It applies to Shift-dragging every slider field, and to Shift + mouse wheel and Shift + Up / Down on decimal fields, whose step is scaled by the same percentage (never below the field's smallest unit, e.g. 0.01 on a two-decimal field). Whole-number fields keep Shift + Up / Down = 10 steps. Pressing or releasing Shift mid-drag still never makes the value jump, and the setting is saved and takes effect at once, without a restart (even on a pop-up that is open). The value accumulates between pixels, so slow moves reach every step (and finer steps on decimal fields).
 * **Seamless Normal Map / Ambient Occlusion edges**: with *Wrap edges (tileable)* on, the live Normal Map and Ambient Occlusion effects now wrap across the bitmap's own opposite edge, so a tileable heightmap gives a tileable result with no wrong column on the left and right (or row at the top and bottom) edges. Before, the effect ran on the render buffer, which has a transparent margin around the object, so the wrap (and, with wrap off, the edge clamp) read that empty margin as zero height; a canvas view showing only part of the object also wrapped at the view edge. The effects now run on the object's own pixels (the whole object, even when only part is visible), with wrap off clamping at the object's edge, and *Height from: Alpha* no longer fills the margin with an opaque frame. The destructive Filters menu versions were not affected.
 
-* **Shift = fine control on pop-up sliders**: hold Shift while dragging any pop-up slider (vertical or horizontal, in every dialog and panel) for 1/3 of the speed. Pressing or releasing Shift mid-drag never makes the value jump; the drag carries on from the current value. The value accumulates between pixels, so slow moves reach every step (and finer steps on decimal fields). Shift + mouse wheel on a decimal field steps by a tenth of its step; Shift + Up / Down still steps by 10.
 * **Clean bitmap edges when scaling**: Bicubic is now a real Catmull-Rom bicubic, Bilinear a triangle filter and Soft a cubic B-spline, all computed in premultiplied colour, centre-aligned and clamped to the edge pixels, so scaling up or down (Scale / numeric transform, Image Size, export scaling, the pixel-art scalers' final resize) never leaves a light or dark fringe and opaque images stay opaque. Axis-aligned scaled bitmaps are drawn on whole pixels, which fixes the 1 px light strip down the left edge after scaling from a left or top handle.
 * **Rename in place**: double-click the name of a layer, group, object or mask row in the Layers panel (not the eye, lock or expand arrow), press F2 with the panel focused, or use Rename from the panel's ☰ menu or its right-click menu, and type; Enter or clicking away commits, Esc cancels, and an empty name is ignored. Each rename is one undo step (*Rename Layer* / *Rename Object*), marks the document modified and shows at once in the Property Inspector, Find & Replace and the rest; the expanded groups, the scroll position and the selection stay as they were. The Property Inspector's name field does the same for objects, and double-clicking a frame (or F2) in the Frames panel renames it (*Rename Frame*). The Web Layer keeps its name. Names are saved in `.lwd` and in PSD / ORA / XCF layer names.
 * **Contour gradient handles work**: as in Fireworks MX 2004, the round start handle moves the peak (the brightest point of the contour), the end handle's length widens or narrows the spread, and the second handle stretches it along the other axis, so unequal or slanted handles give an elliptical or skewed spread and turning the handles turns it. The default handles give exactly the old distance-from-the-edge look, which older `.lwd` files keep. Handles stay editable with the Pointer, Subselect, Gradient and Paint Bucket tools. Linear and Bars, whose look depends only on the main vector, show no second handle and keep their bands square to the vector when its end is turned. SVG export writes Contour, like the other non-SVG gradient kinds, as a rendered image; PSD uses the rendered layer. `.lwd` files use format version 4; older files still open.
-* **Eyedropper on every colour selector**: every colour button (stroke and fill in the Tools panel and the Property Inspector, effect dialogs, gradient stops, Replace Color, the canvas colour in New and Modify > Canvas Color, Preferences, Find & Replace, the Optimize / Export matte and transparency colours (also used for the C header background), procedural textures, grid, guides and favicon colours) opens a Fireworks-style swatch pop-up with web-safe swatches, a hex field, an eyedropper button and **…** for the full colour dialog, which has the same eyedropper. The eyedropper samples anything shown: the canvas as displayed, panels and dialogs, and the rest of the screen. A magnified preview with the colour swatch and hex follows the pointer; click picks, Esc or right-click cancels (arrow keys nudge, Enter picks). It works from modal dialogs, across several monitors and on high-DPI and fractional scales. Effect dialogs, gradient stops and the favicon background preview the colour live while you hover and go back on cancel. On X11 the screen is grabbed; on Wayland the desktop portal's colour picker is used (through D-Bus) when available, otherwise Libreworks' own windows are sampled. `LW_COLOR_PICKER=screen|portal|app` forces a method.
+* **Eyedropper on every colour selector**: every colour button (stroke and fill in the Tools panel and the Property Inspector, effect dialogs, gradient stops, Replace Color, the canvas colour in New and Modify > Canvas Color, Preferences, Find & Replace, the Optimize / Export matte and transparency colours (also used for the C header background), procedural textures, grid, guides and favicon colours) opens a Fireworks-style swatch pop-up with web-safe swatches, a hex field, an eyedropper button and **…** for the full colour dialog, which has the same eyedropper. The eyedropper samples anything shown: the canvas as displayed, panels and dialogs, and the rest of the screen. A magnified preview with the colour swatch and hex follows the pointer; click picks, Esc or right-click cancels (arrow keys nudge, Enter picks). It works from modal dialogs, across several monitors and on high-DPI and fractional scales. Effect dialogs, gradient stops and the favicon background preview the colour live while you hover and go back on cancel. On X11 the screen is grabbed; on Wayland the desktop portal's colour picker is used (through D-Bus) when available, otherwise Bonbon's own windows are sampled. `LW_COLOR_PICKER=screen|portal|app` forces a method.
 * **Pattern fill handles**: as in Fireworks, a vector with a pattern fill shows handles when selected with the Pointer, Subselect or Paint Bucket tool. Drag the round centre handle to move the tile. The two bars, each with a square end, are the tile's X and Y axes. Drag one bar's end to scale, turn or skew that axis alone, so X and Y scale independently; Ctrl snaps it to 45° and Shift scales both bars together. Drag along a bar to turn both axes about the centre; Ctrl turns in 15° steps. Each drag is one undo step and the canvas updates live. The handles follow the object's own transform. `.lwd` saves them as `patternXform`, but only when they have moved, so untouched patterns and older files keep exactly the old look (the tile at the top-left of the bounds). Styles carry them. SVG export writes pattern fills as a vector `<pattern>`, with the tile as an embedded PNG and the handles as its `patternTransform`. Older builds exported pattern fills as a rendered image.
-* **Property Inspector shows every row**: the Properties panel opens tall enough for all of its rows, including W / H / X / Y and the whole Effects list. The height is measured from the panel's own layout for the document, for each kind of selection (bitmap, shapes and their fills, text, group, every auto shape, slice, hotspot, several objects) and for the current tool's options, so it fits in every theme and grows when a theme or style sheet makes the text larger. The canvas gives up the height. The default window (1400 × 900) is made smaller to fit smaller screens, so it still fits a 1366 × 768 screen. Libreworks does not save dock layouts, so there is no old, shorter layout to migrate.
+* **Property Inspector shows every row**: the Properties panel opens tall enough for all of its rows, including W / H / X / Y and the whole Effects list. The height is measured from the panel's own layout for the document, for each kind of selection (bitmap, shapes and their fills, text, group, every auto shape, slice, hotspot, several objects) and for the current tool's options, so it fits in every theme and grows when a theme or style sheet makes the text larger. The canvas gives up the height. The default window (1400 × 900) is made smaller to fit smaller screens, so it still fits a 1366 × 768 screen. Bonbon does not save dock layouts, so there is no old, shorter layout to migrate.
 * **Pencil Left/Right colours for pixel art**: turn on *Left/Right colours* on the Pencil's Property Inspector page (off by default) to get a *Left click* and a *Right click* swatch. A left drag paints the left colour and a right drag the right one; the right button shows no context menu while the option is on. Both swatches have the eyedropper and a *Transparent* choice, which erases to alpha 0. The left colour follows the stroke colour until you set it; the right one starts transparent. It works with Pixel perfect, pen pressure (the pen's eraser end still erases), Preserve Transparency, a live Offset effect and the automatic trim of erased margins. Shift-click with either button draws a straight line from the end of the last stroke. Each stroke is one undo step, and the settings are remembered. With the option off the Pencil works as before.
-* **Robustness fixes**: Duplicate Layer gives fresh ids to every object, nested group members and symbol instances included (Symbols, imports, tweens and frame copies too), so selecting or editing a copy no longer touches the original. The Web Layer cannot be duplicated, moved, or have a layer moved above it. The undo history has a memory budget (Preferences, above) besides its step count. Damaged or crafted PSD and XCF files can no longer make Libreworks request gigabytes or crash: sizes are computed in 64 bits, every layer is capped at 2^28 pixels, plane data is checked before it is allocated, and XCF RLE tiles stop at their own end; over-size layers are skipped and the file opens as *partial*. Smaller fixes: PNG writing checks libpng's allocations, and the vendored xBR table set-up no longer left-shifts a negative value (undefined behaviour; the table is unchanged).
+* **Robustness fixes**: Duplicate Layer gives fresh ids to every object, nested group members and symbol instances included (Symbols, imports, tweens and frame copies too), so selecting or editing a copy no longer touches the original. The Web Layer cannot be duplicated, moved, or have a layer moved above it. The undo history has a memory budget (Preferences, above) besides its step count. Damaged or crafted PSD and XCF files can no longer make Bonbon request gigabytes or crash: sizes are computed in 64 bits, every layer is capped at 2^28 pixels, plane data is checked before it is allocated, and XCF RLE tiles stop at their own end; over-size layers are skipped and the file opens as *partial*. Smaller fixes: PNG writing checks libpng's allocations, and the vendored xBR table set-up no longer left-shifts a negative value (undefined behaviour; the table is unchanged).
 * **Faster with large documents**, every change checked to give pixel-identical output: committing an edit now records only what changed (commit after a move 3.3 s → 0.8 s, Select All + Clear 3.1 s → 24 ms, stepping through 40 frames 13.2 s → 2.0 s on the benchmark document); rendering keeps a cache per object, so dragging one object of hundreds repaints in about 7 ms instead of 320 ms; marching ants and selection outlines are cached; saving reuses the encoded data of unchanged bitmaps (an unchanged re-save 786 ms → 18 ms); the box blur and Trace Bitmap's colour layers run on all cores (Trace with 64 colours 2.4 s → 0.4 s); the Optimize panel's size estimate and frame thumbnails no longer stall the window (the longest stall went from 1.8 s to 0.3 s).
-* **Build options**: `-DLW_STRICT_WARNINGS=ON` turns on extra GCC/Clang warnings (shadowing, useless casts, cast-qual and more) for Libreworks' own code, and `-DLW_SANITIZE=ON` builds with AddressSanitizer and UndefinedBehaviorSanitizer.
+* **Build options**: `-DLW_STRICT_WARNINGS=ON` turns on extra GCC/Clang warnings (shadowing, useless casts, cast-qual and more) for Bonbon's own code, and `-DLW_SANITIZE=ON` builds with AddressSanitizer and UndefinedBehaviorSanitizer.
 
 * **Layers panel: nested groups keep their eye, lock and expand arrow at every depth.** The eye (visibility) and lock (on a mask row: enabled and chain/linked) now sit in two fixed columns at the left edge that never indent; the indentation and the expand arrow moved into the name column. Previously each nesting level pushed the arrow and eye out of the narrow first column, so nested groups showed no eye and second-level groups had no arrow. The name column fills the panel and grows with the deepest open level (names are elided with "..."); when the panel is too narrow for deep nesting it scrolls sideways instead of squeezing the rows. Clicking an eye or lock changes only that row's object; the arrows, Left / Right and + / - expand and collapse groups and layers.
 
@@ -84,7 +150,7 @@ It is written in C++17 with Qt 6 Widgets. It is not affiliated with Adobe or Mac
 * **Cancelling a new Live Effect adds nothing.** An effect that has a settings window is previewed while the window is open and is only added to the list on OK; Cancel, Esc or closing the window leaves the list (and the undo history) as it was. Effects without settings are still added at once. Cancelling an edit of an existing effect keeps it with its old settings.
 
 **File > New sizes the canvas from the clipboard.** When the clipboard holds an image as the New Document dialog opens, Width and Height are set to its pixel size and a small note under the fields says where it came from, e.g. *Size from clipboard image (1920×1080)*, *Size from copied objects (130×70), 144 ppi* or *Size from image file photo.png (77×55), 72 ppi*. Nothing is pasted: the new canvas is empty (Edit > Paste adds the image), and the clipboard is left alone.
-* **What counts as an image**, in this order: Libreworks' own Copy / Cut / Copy Merged (the bounds of the copied objects or pixels, as pasted); an encoded image another program offers (`image/png`, `image/jpeg`, `image/bmp`, `image/gif`, `image/webp`, `image/tiff`, ...); copied image files (`file://` URLs from a file manager; the first readable image); a decoded image in this process. Text, non-image files and an empty clipboard leave the usual 660 × 440 px default (there is no remembered last size).
+* **What counts as an image**, in this order: Bonbon's own Copy / Cut / Copy Merged (the bounds of the copied objects or pixels, as pasted); an encoded image another program offers (`image/png`, `image/jpeg`, `image/bmp`, `image/gif`, `image/webp`, `image/tiff`, ...); copied image files (`file://` URLs from a file manager; the first readable image); a decoded image in this process. Text, non-image files and an empty clipboard leave the usual 660 × 440 px default (there is no remembered last size).
 * **Resolution**: the dialog now has **Units** (Pixels, Inches, Centimeters) and **Resolution** (Pixels/Inch or Pixels/Centimeter, default 72), as in Fireworks. A clipboard image's own resolution is used when its header states one (PNG `pHYs`, JPEG JFIF or EXIF, BMP, TIFF; copied objects carry their document's resolution); otherwise 72. Sizes in inches or centimetres are converted from the pixels; changing the resolution while showing inches / cm keeps the print size. Images over 16000 px are limited to 16000 and the note says so.
 * **No freezing**: the clipboard is read only after the dialog is shown, and the size comes from the image header (a 40000 × 30000 PNG is sized without decoding it); only formats that need a full decode to know their size are decoded, on a worker thread, with *Reading clipboard image…* shown meanwhile.
 * **X11 and Wayland**: the dialog reads the regular clipboard (not the X11 primary selection) after it is shown and focused, which Wayland requires, and again whenever the clipboard changes while it is open. Anything you type in Width / Height or Resolution wins over the clipboard.
@@ -94,7 +160,7 @@ It is written in C++17 with Qt 6 Widgets. It is not affiliated with Adobe or Mac
 * **Modes**: *Black and white* (a luminance threshold, optionally inverted, then Potrace-style smooth curves), *Colors* (an adaptive palette of 2–256 colours, the image's own indexed palette, Web 216 or greyscale; *Stacked* shapes that leave no gaps or *Cut-out* shapes that never overlap; smoothing passes that remove specks), *Pixel art (exact)* (one hard-edged polygon path per colour that re-renders the original pixels exactly) and *Centerline* (open stroked paths along the middle of thin dark lines, with the line's average width and colour).
 * **Curves**: *Ignore specks up to* (the turd size: specks and holes of at most that many pixels), *Smooth corners* (alphamax: 0 gives polygons, 1.334 no corners) and *Optimize curves* with a tolerance (merges consecutive Bézier segments).
 * **Options**: transparent pixels as background (or traced as on white), remove the background colour (the most common border colour), put the paths on a new layer *Trace of &lt;name&gt;* above the bitmap (Libreworks has no group object, so the layer is the group; unticked, the paths go right above the bitmap in its layer) and keep or delete the original. The paths follow the bitmap's placement and transform. The whole trace is one undo step.
-* The tracer is Libreworks' own implementation of the method in P. Selinger, *Potrace: a polygon-based tracing algorithm* (2003); no Potrace (GPL) code is used.
+* The tracer is Bonbon's own implementation of the method in P. Selinger, *Potrace: a polygon-based tracing algorithm* (2003); no Potrace (GPL) code is used.
 
 **Find & Replace panel.** **Window > Find & Replace** (Ctrl+F) opens a Find panel as in Fireworks.
 * **Search**: the document (the current frame), the selection (the objects selected when the search started, so stepping through matches does not narrow it), every frame, or every open document.
@@ -171,7 +237,8 @@ It is written in C++17 with Qt 6 Widgets. It is not affiliated with Adobe or Mac
 **Save Script... / Load Script...** store the whole batch as JSON. The run shows progress and can be cancelled. Headless:
 
 ```
-libreworks --batch script.json [--out dir] [--quiet] [files...]
+bonbon --batch script.json [--out dir] [--quiet] [files...]
+# Libreworks: ./build/libreworks --batch ...
 # without files, the script's own input (files or folder) is used; no window is opened
 # exit 0 = all OK, 1 = some files failed, 2 = bad script / no input
 ```
@@ -182,61 +249,6 @@ libreworks --batch script.json [--out dir] [--quiet] [files...]
 * **Modify > Alter Path > Convert to Paths** (Ctrl+Shift+P) for free editing.
 * `.lwd` round trip of every parameter; PDF export as vectors.
 * **SVG round trip**: exported as real `<path>` elements that any SVG program draws; the first `<path>` of each shape also carries `lw:shape`, `lw:rect`, `lw:transform` and one `lw:<parameter>` attribute per parameter (namespace `xmlns:lw="https://libreworks.org/ns/svg/1"`), so File > Open / Import rebuilds the live, editable Auto Shape with its fill, gradient, stroke, opacity and rotation. Programs that keep foreign attributes (Inkscape does) keep the shapes editable. Plain paths are never changed; a shape whose path was edited elsewhere opens as the edited paths (with a note), unknown kinds open as paths, and older files (`data-lw-*` on a `<g>`) are still recognised.
-
-
-**Fireworks-style workspace**
-* Light grey Macromedia-era theme (a custom stylesheet, not Fusion). Combo boxes and spin boxes draw their own small dark arrows (normal, hover, open and greyed when disabled). Tabs (Preferences, Export Preview, panels, documents) draw no dotted focus rectangle around the selected label in any theme; the tab bar still takes keyboard focus and the arrow keys switch tabs.
-* **Tools** panel docked on the left. Every tool works; tools that share a slot open a flyout:
-  * Select: Pointer, Subselection, Scale, Crop.
-  * Bitmap: Marquee, Oval Marquee, Lasso, Polygon Lasso, Magic Wand, Brush, Pencil, Eraser, Blur/Sharpen/Dodge/Burn/Smudge, Rubber Stamp, Healing Brush, Spot Healing Brush, Content-Aware Remove, Eyedropper, Paint Bucket, Gradient.
-  * Vector: Line, Pen, Rectangle, Ellipse, Polygon (polygon or star) and the 16 Auto Shapes, Text, Knife, Freeform, Reshape Area.
-  * Web: Slice, Hotspot (rectangle, circle, polygon), hide/show slices.
-  * Colors: stroke/fill wells, no stroke/no fill, swap (X), default (D).
-  * View: Hand, Zoom.
-  * Single-key shortcuts as in Fireworks: V, A, Q, C, M, L, W, B, Y, E, I, K, J, N, P, U, T, H, Z, and so on.
-  * **[ / ]** make the current tip smaller / larger: Brush, Pencil, Eraser, Blur/Sharpen/Dodge/Burn/Smudge, Rubber Stamp, Healing, Freeform/Reshape Area, and the stroke width of the vector tools. With the Pointer and vector objects selected they change the selected strokes. The step is 1 px below 10 px and about 10% above, clamped to 1–1000 px. **Shift+[ / ]** lower / raise the tip softness (Edge) in 10% steps. The Property Inspector field and the brush cursor ring update as you press; holding the key is one undo step; the keys do nothing while a text or number field has focus.
-  * Flyouts: a button with a small dark triangle in its bottom-right corner holds more tools. Click the triangle, press and hold the button (about 150 ms; adjustable in Preferences > Editing), press and drag off it, or right-click it to open the flyout. You can keep the button held, drag onto a tool and release to pick it in one gesture, or click an item once the menu is open. It lists each tool with its icon and shortcut, with the current one in bold. Picking one selects it and the button keeps that tool. Pressing a shared shortcut again (R, G, J…) cycles through the group.
-
-  ![Blur flyout](docs/flyout.png)
-* **Property Inspector** docked at the bottom. It is context sensitive:
-  * Document: canvas colour, Canvas Size, Image Size, Fit Canvas.
-  * Object: name, W/H/X/Y, fill category (solid, web dither, pattern, every gradient kind) with Edit, fill edge (Hard / Anti-Alias / Feather), texture and amount, stroke colour/tip/category/alignment, rectangle roundness, opacity, blend mode, and the Live Effects stack (add from category menus, remove, edit, enable, reorder).
-  * Text: font, size (pop-up slider 1–200 with presets; type up to 2000), bold/italic/underline, alignment, kerning, leading, horizontal scale and baseline shift (all slider fields), and the Fireworks anti-alias menu: No / Crisp / Strong / Smooth / System. Anti-aliasing really changes the rendered edges (see `features_test`).
-  * Web objects: link, alt, target, behaviour (rollover, swap image), per-slice export format.
-  * **Tool options**, laid out like Fireworks MX 2004 (label/field pairs in three-row columns). Every tool has its own page and every control does something; each tool keeps its own size, edge, shape, opacity, blend and texture, saved between sessions:
-    * Brush: stroke category, size, edge, tip shape, texture and amount, opacity, blend, preserve transparency, stroke target. Pencil: size, anti-alias, auto erase, preserve transparency, opacity, blend, stroke target. Eraser: tip and opacity.
-    * Blur/Sharpen: tip and intensity. Dodge/Burn: tip, range and exposure. Smudge: tip, pressure, smudge colour, use entire document. Rubber Stamp: tip, aligned, use entire document, opacity, blend. Healing / Spot Healing: tip and mode (plus aligned and entire document for Healing).
-    * Marquee: style (Normal / Fixed Ratio / Fixed Size, W/H) and edge (Hard / Anti-Alias / Feather + amount). Lasso, Polygon Lasso: edge. Magic Wand: tolerance, edge, contiguous.
-    * Paint Bucket: tolerance, fill selection only, fill selected object, fill edge, texture, opacity, blend. Gradient: kind, editable colour ramp, fill selected object, edge, texture. Eyedropper: 1 pixel, 3×3 or 5×5 average.
-    * Line, Pen, Rectangle (roundness), Ellipse, Polygon (sides, polygon/star, point angle or automatic): stroke width, kind, stroke/fill on, fill edge.
-    * Text: font, size, colour, bold/italic/underline, alignment, anti-alias, kerning, leading, horizontal scale, baseline shift.
-    * Freeform / Reshape Area: size, strength, use pressure. Crop: W/H/X/Y of the crop box, Apply / Cancel. Slice, Hotspot: link, alt and target for new objects (Hotspot also switches rectangle / circle / polygon).
-
-    ![Dodge tool options](docs/tool-options-dodge.png)
-
-    ![Smudge tool options](docs/tool-options-smudge.png)
-  * **Pop-out slider fields** as in Fireworks: numeric fields (opacity, edge, size, tolerance, quality, effect settings, frame delay, dialog values…) have a small arrow that opens a slider; type a value or drag. A slider drag is one undo step.
-
-    ![Pop-out slider](docs/popup-slider.png)
-* Collapsible panels on the right:
-  * **Optimize**: presets, format, quality, lossless, colours, palette, dither amount, GIF / PNG 8 **Loss** (lossy palette images: higher values give smaller files with some noise), the **colour table** of GIF and PNG 8 output, PNG type / transparency / 16-bit / interlace / compression / **Tiny compression** / Editable, JPEG encoder / progressive / Huffman optimisation / subsampling / smoothing / sharpen colour edges / metadata, BMP bit depth and RLE, icon sizes and cursor hotspot, DDS / KTX2 block format / mipmaps / zstd, EXR compression / half float, PCX 8-bit, Netpbm Binary/ASCII, TIFF compression / bit depth / alpha / multi-page, TGA RLE / 24 or 32-bit / origin, animated, matte, and a live size estimate (with the Tiny saving).
-  * **Layers**: add, duplicate, delete, reorder, show/hide, lock, rename, share across frames, with object thumbnails. The Web Layer holds slices and hotspots.
-  * **Frames**: add, duplicate, delete, delay, loop count, play/stop, onion skinning.
-  * **History**: click a step to jump to it.
-  * **Align**: align and distribute, to the selection or to the canvas.
-  * **Styles**: 24 built-in styles; save your own (saved to `~/.config/libreworks/styles.json`), apply, rename, delete.
-  * **Library**: graphic, animation and button symbols.
-* **Original / Preview / 2-Up / 4-Up** tabs. The tab row keeps a fixed size (no scroll arrows or shrinking text when the window narrows), and document tabs are never elided. Preview runs the real encoder with the Optimize settings and decodes the result, so you see the actual artefacts, file size and download time. Each 4-Up pane keeps its own settings; click one to make it current. Previews zoom with the keyboard (Ctrl+= / Ctrl+- / Ctrl+0 / Ctrl+1) and the mouse (Ctrl+wheel, Zoom tool), and so does the Export Preview dialog. The transparency checkerboard, image and frame share one pixel-snapped rectangle, so no checker sliver shows at the image edge at any zoom.
-* **Zoom field** in the status bar: click it for a Fireworks-style popup (6%–6400%, Fit All, Fit Selection, current level checked), or type a level such as 137 and press Enter. It acts on the canvas or on the preview panes.
-* **Edit > Preferences** (Ctrl+U): undo steps, **undo memory** (bitmap memory the undo history may hold, 64–65536 MB, default 1024; over it the oldest steps are dropped, the last one always stays undoable), default stroke/fill colours, HDR tone mapping (Clamp / Reinhard / ACES filmic / auto exposure) and exposure, mouse highlight, highlight/selection colours, pick distance, brush-size and precise cursors, interpolation, grid size/colour, transparency checkerboard, flyout hold time, **Pop-up slider orientation** (Preferences > Editing: *Vertical*, the default, like Fireworks' vertical sliders, or *Horizontal*; vertical: drag up to increase, the knob opens level with the field's triangle and the pop-up is kept on screen; applies at once to every slider field, even an open one; saved in the settings), and two separate canvas frame options, **Canvas drop shadow** and **Canvas border**. Both are **off by default** (Fireworks MX 2004 draws the canvas flat on the pasteboard) and apply to the canvas and the preview panes. **File > Open Recent**.
-* **Grid, guides and rulers** (View menu): a per-document grid (Edit Grid: size, colour; 1 px grids work), rulers (Ctrl+Alt+R) from which you drag out guides, Show / Lock / Edit Guides, and Snap to Grid / Snap to Guides. Grid and guides are saved in the `.lwd` file.
-* **Smart snapping**: moving or resizing objects and dragging the crop box snap to the canvas edges and centre lines and to other objects' edges and centres (within 6 screen pixels), with two-tone guide lines. Hold Ctrl to suspend it. View > Snap to Canvas Edges / Snap to Objects (saved).
-* **Overlays stay readable on any background**: selection outlines are two-tone with a halo, the marquee, lasso, zoom and crop boxes use black/white marching ants, handles are white with a dark border, and the brush size ring is drawn black and white.
-* **Themes** (Preferences > Themes, [all themes](docs/themes.png)): Macromedia Classic (default), Light, Dark, Midnight, Graphite, Studio 8, Solarized Dark, Solarized Light, Nord, Synthwave, Pink, Pink Night and High Contrast. Changes apply live while the dialog is open, and Cancel reverts them. **Follow system** tracks the desktop's light/dark setting: your theme is kept when it matches, otherwise it switches to its counterpart (Solarized Light ↔ Dark, Pink ↔ Pink Night) or to Dark or Classic. You can override the accent colour and the pasteboard colour. Icons, rulers, panels and disabled text are re-inked for each theme (only the ink is recoloured; coloured icon details keep their colours). Every theme is tested for WCAG contrast (text at least 4.5:1, borders and icons at least 3:1). `--theme <id>` picks a theme for one session.
-  * **Custom from colour**: pick a seed colour (colour picker or hex field) and Libreworks builds an OKLCH tonal palette from it, in Light, Dark or Auto (follows the desktop) mode, with a **Vibrancy** slider from greyish to saturated. Text, borders and icons are pushed along the lightness axis until they reach the contrast minimums, so any seed is readable. The preview is live and the theme is saved in the settings. **Save as...** keeps it under a name; saved themes can be renamed, deleted, and exported to / imported from JSON. `--theme seed:#rrggbb[:light|dark|auto[:vibrancy]]` tries a seed for one session (`tools/make-themes-png.py` regenerates `docs/themes.png` with three such examples).
-* **Transform**: Free Transform (Ctrl+T) with a rotate handle, a movable centre point, Shift for 15° steps and an exact angle field. Skew, Distort and Perspective tools are in the Scale flyout. Modify > Transform > Numeric Transform scales, resizes or rotates by exact values, and Remove Transformations resets them. Transforms are non-destructive for rectangles, ellipses, text, bitmaps and symbol instances, and are saved in the .lwd. Rotate Canvas takes any angle.
-* Full menus (File, Edit, View, Select, Modify, Text, Commands, Filters, Window, Help) with Fireworks-style shortcuts, and no two commands share a shortcut. Help > Keyboard Shortcuts lists them. One change from Fireworks: Hue/Saturation is **Ctrl+Alt+U**, because Ctrl+U is Preferences, as in Fireworks MX 2004.
-* Runs on X11 and Wayland.
 
 **Drawing and paths**
 * Bitmap objects and vector objects (rectangle, ellipse, line, path, polygon/star, text) stay separate, and vectors stay editable.
@@ -274,7 +286,7 @@ libreworks --batch script.json [--out dir] [--quiet] [files...]
 * Drag and drop files onto the window to open them (every importable format; they are added to Open Recent).
 
 **Files**
-* Native `.lwd` format (version 3; groups and masks included): a zip of JSON plus PNGs. See [docs/LWD_FORMAT.md](docs/LWD_FORMAT.md). All export options below are saved with the document (extra keys only when they differ from the defaults, so older files are unchanged).
+* Native `.bon` / `.lwd` format (version 3; groups and masks included): a zip of JSON plus PNGs. The extensions share the same contents; Bonbon writes `.bon`, Libreworks writes `.lwd`. See [docs/LWD_FORMAT.md](docs/LWD_FORMAT.md). All export options below are saved with the document (extra keys only when they differ from the defaults, so older files are unchanged).
 * Export (File > Export, Ctrl+Shift+R, or Export Preview, Ctrl+Shift+X). Every format is in the file dialogs, Export Preview and the Optimize panel; Save As also offers the editable PNG.
   * **PNG**, written directly with libpng:
     * **PNG 32** (RGBA), **PNG 24** (RGB flattened on the matte), **PNG 8** (indexed, 2–256 colours) and greyscale (8 or 16 bits, optional alpha). PNG 24 / 32 can be 16 bits per channel.
@@ -282,9 +294,9 @@ libreworks --batch script.json [--out dir] [--quiet] [files...]
     * Adam7 interlacing and zlib compression 0–9.
     * Presets: *PNG 8 Adaptive 256*, *PNG 8 Web 216*, *PNG 24*, *PNG 32*.
     * **Tiny compression** (PNG and APNG): lossy palette reduction with libimagequant (alpha kept, Floyd–Steinberg dither, quality range 65–80 by default, speed 1–10), then a Zopfli lossless recompression pass; metadata chunks are stripped (except for editable PNGs). If the quality floor cannot be reached the lossless PNG is written instead. The preview shows the result size against the plain PNG and the percentage saved.
-    * **Editable PNG** (the Fireworks idea): a normal PNG that also carries the whole Libreworks document in a private `lwDC` chunk, so Libreworks re-opens it with layers, objects and frames; other programs see the flattened image. Works with every PNG type.
+    * **Editable PNG** (the Fireworks idea): a normal PNG that also carries the whole native document in a private `lwDC` chunk, so Bonbon re-opens it with layers, objects and frames; other programs see the flattened image. Works with every PNG type.
   * APNG (static or animated).
-  * **JPEG**: three encoders — Standard (libjpeg-turbo), **MozJPEG** (trellis quantisation, progressive scans) and **jpegli** (libjxl's encoder; adaptive quantisation) — plus Progressive, Optimise Huffman, chroma subsampling 4:4:4 / 4:2:2 / 4:2:0, Smoothing 0–8, Sharpen colour edges, and Strip metadata (the ICC profile is kept by default). MozJPEG and jpegli are private builds (`lib/libreworks/liblw-mozjpeg.so`, `liblw-jpegli.so`) loaded at run time so they never clash with the system libjpeg. Presets *JPEG - Progressive Optimised* and *JPEG - jpegli 85*.
+  * **JPEG**: three encoders — Standard (libjpeg-turbo), **MozJPEG** (trellis quantisation, progressive scans) and **jpegli** (libjxl's encoder; adaptive quantisation) — plus Progressive, Optimise Huffman, chroma subsampling 4:4:4 / 4:2:2 / 4:2:0, Smoothing 0–8, Sharpen colour edges, and Strip metadata (the ICC profile is kept by default). MozJPEG and jpegli are private builds (`lib/bonbon/liblw-mozjpeg.so`, `liblw-jpegli.so`; `lib/libreworks/` in a Libreworks build) loaded at run time so they never clash with the system libjpeg. Presets *JPEG - Progressive Optimised* and *JPEG - jpegli 85*.
   * WebP: lossy, lossless, animated. AVIF: lossy, lossless, animated. JPEG XL: lossy, lossless, animated. With Tiny on, lossless WebP / AVIF try the smallest lossless settings.
   * GIF: static or animated, with the same palettes as PNG 8, a colour count, Loss, and Floyd–Steinberg dither.
   * **HEIC** (libheif with its x265 plugin): lossy or lossless, alpha.
@@ -318,7 +330,7 @@ libreworks --batch script.json [--out dir] [--quiet] [files...]
   * **ICO / CUR / ICNS**: the largest entry opens (PNG and DIB entries, legacy ICNS RGB + mask entries).
   * **BMP**: OS/2 1.x/2.x and Windows v3/v4/v5 headers, 1/2/4/8/16/24/32-bit, bit fields, RLE4/RLE8, top-down rows, embedded PNG / JPEG.
   * **PCX** (1–8 bits × 1–4 planes), **XPM**, **XBM**, **PAM**, **PFM**, **QOI**.
-  * **Fireworks PNGs** open as their flattened image (see Known limitations); Libreworks editable PNGs open with all layers.
+  * **Fireworks PNGs** open as their flattened image (see Known limitations); Bonbon or Libreworks editable PNGs open with all layers.
   * TIFF: 8/16/32-bit integer and 32-bit float samples; greyscale (min-is-black/white), RGB, CMYK and palette; associated, unassociated or unspecified alpha; strips or tiles, contiguous or separate planes; every orientation; any compression libtiff supports (incl. JPEG, CCITT G3/G4); other photometrics (YCbCr, 1/2/4-bit, ...) through libtiff's RGBA path. Multi-page TIFFs open with one frame per page (reduced-resolution thumbnail pages are skipped). 16-bit and float data is reduced to 8 bits per channel, the document's working depth.
   * TGA: uncompressed and RLE; 8/16-bit greyscale, colour-mapped (8/16-bit indices, 15/16/24/32-bit maps), 15/16/24/32-bit true colour; either origin; alpha bits, and the TGA 2.0 attributes type (no alpha / straight / premultiplied).
   * Animated GIF, APNG, WebP, AVIF and JXL files, multi-page TIFFs and HEIF sequences import as frames.
@@ -326,16 +338,25 @@ libreworks --batch script.json [--out dir] [--quiet] [files...]
 * Commands > Export Frames as Files writes one file per frame.
 * The `.desktop` file and the `.deb` register every importable MIME type, plus definitions for the ones shared-mime-info lacks (Radiance HDR, PFM, PAM, a few RAW types).
 
-**Not included: Pages.** Pages first appeared in Fireworks CS4, so they are not part of Fireworks MX 2004. In MX 2004, frames act as page states (rollovers, swap images, animation), and Libreworks follows that model.
+**Not included: Pages.** Pages first appeared in Fireworks CS4, so they are not part of Fireworks MX 2004. In MX 2004, frames act as page states (rollovers, swap images, animation), and Bonbon follows that model.
 
 ## Building
 
-You need a C++17 compiler, CMake ≥ 3.19, Qt ≥ 6.2 (Widgets, Concurrent, Svg), libpng, libjpeg, libwebp,
-giflib, libtiff ≥ 4.0 and zlib. Optional (each format is disabled without it): libavif (AVIF), libjxl
-(JPEG XL), libheif ≥ 1.17 (HEIC), LibRaw (camera RAW), OpenEXR 3 (EXR), libzstd (KTX2 supercompression),
-libimagequant and libzopfli (Tiny compression). The MozJPEG and jpegli encoders are built from the
-archives in `third_party/archives` (`-DLW_BUILD_JPEG_ENCODERS=ON`, the default; jpegli needs libhwy). TGA, PSD, ORA, XCF, SVG, DDS, QOI, ICO/CUR/ICNS, BMP, PCX, XPM/XBM, Netpbm and Radiance HDR use
-built-in codecs (bcdec in `third_party` decodes BC blocks).
+The instructions below are for the **Bonbon** brand. The same tree still builds
+**Libreworks** (`make` / `make libreworks`, or `-DLW_BRAND=Libreworks`), which
+shares the editor and installs alongside Bonbon with no file conflicts.
+
+    make bonbon              # Release build in build-bonbon/
+    make bonbon-package      # .deb + AppImage + Linux .tar.gz for Bonbon
+    make bonbon-windows      # Windows x86_64 zip (+ NSIS setup), cross-built with MinGW-w64
+    make                     # Libreworks Release build in build/
+    make package             # Libreworks .deb + AppImage + tar.gz
+    make windows             # Libreworks Windows zip (+ NSIS setup)
+    make test                # ctest in build/ (Libreworks)
+    make clean               # remove build/ and build-bonbon/
+
+Or configure by hand: `cmake -S . -B build-bonbon -G Ninja -DCMAKE_BUILD_TYPE=Release -DLW_BRAND=Bonbon`
+(or `-DBRAND=bonbon`).
 
 ### Debian / Ubuntu (Debian 13+, Ubuntu 24.04+)
 
@@ -360,10 +381,11 @@ built-in codecs (bcdec in `third_party` decodes BC blocks).
 
 ### Build, test and run
 
-    cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-    cmake --build build
-    (cd build && QT_QPA_PLATFORM=offscreen ctest --output-on-failure)   # all suites, see Tests
-    ./build/libreworks                          # or: ./build/libreworks --sample  /  ./build/libreworks image.webp
+    make bonbon
+    (cd build-bonbon && QT_QPA_PLATFORM=offscreen ctest --output-on-failure)   # all suites, see Tests
+    ./build-bonbon/bonbon                          # or: ./build-bonbon/bonbon --sample  /  ./build-bonbon/bonbon image.webp
+
+For a Libreworks build, use `make` and `./build/libreworks` instead.
 
 Command-line options:
 
@@ -371,7 +393,7 @@ Command-line options:
 |---|---|
 | `--sample` | Open the built-in sample document (4 layers including the Web Layer, 3 animated frames, gradients, a style, a slice and a hotspot). |
 | `--view original\|preview\|2up\|4up` | Choose the initial view tab. |
-| `--screenshot <file.png>` | Grab the main window to a PNG and quit. Useful headless, for example `QT_QPA_PLATFORM=offscreen ./build/libreworks --sample --screenshot shot.png`. |
+| `--screenshot <file.png>` | Grab the main window to a PNG and quit. Useful headless, for example `QT_QPA_PLATFORM=offscreen ./build-bonbon/bonbon --sample --screenshot shot.png`. |
 | `--size WxH` | Set the window size (default 1400x900). |
 | `--select <name>` | Select the named object before the screenshot. |
 | `--expand <A,B>` / `--collapse <A,B>` | Expand or collapse right-hand panels by title. |
@@ -380,21 +402,41 @@ Command-line options:
 | `--action <Menu/Sub/Item>` | Run a menu command before the screenshot; the dialog it opens is composited onto the grab, e.g. `--action "Filters/Distort/Liquify"`. |
 | `--tool <name>` / `--flyout <tool>` | Select a tool, or open a Tools panel flyout, before the screenshot. |
 | `--batch <script.json>` | Run a Batch Process script headless (see Batch Process above). |
+| `--theme <id>` | Pick a theme for one session (see Themes above). |
 
-`docs/screenshot.png` is generated with
+`data/screenshots/01-main.png` is the screenshot at the top of this README. `docs/screenshot.png` is generated with
 `--sample --select Panel --expand Styles --collapse Optimize,Frames,History --screenshot docs/screenshot.png`.
+
+### Windows
+
+`make bonbon-windows` cross-compiles a 64-bit Windows Bonbon from Linux with MinGW-w64
+and writes `dist/windows/bonbon-<version>-win64.zip` and, if `makensis` is installed,
+`bonbon-<version>-win64-setup.exe`. See [packaging/windows/README.md](packaging/windows/README.md)
+for the one-time setup (g++-mingw-w64, Qt 6.8.2 for MinGW via aqtinstall, MSYS2 codec
+libraries, and the bundled MozJPEG / jpegli builds). `make windows` does the same for
+the Libreworks brand.
+
+The Windows UI font matches Linux: the executable embeds Noto Sans Regular and Bold at
+9 pt (SIL OFL 1.1, in `fonts/`) and renders text with Qt's FreeType engine, so glyph
+metrics and the Properties panel layout match. Settings live in the registry
+(`HKCU\Software\Bonbon`); styles are stored in `%LOCALAPPDATA%\bonbon\`. Tablets use
+Qt's Windows Ink (WM_POINTER) support.
 
 ### Install and packages
 
-    sudo cmake --install build --prefix /usr/local     # binary, encoders, .desktop, icon, MIME types
-    (cd build && cpack)                                # dist/libreworks_<version>_amd64.deb
-    packaging/build-appimage.sh build                  # dist/Libreworks-<version>-x86_64.AppImage and
-                                                       # dist/libreworks-<version>-Linux.tar.gz (downloads linuxdeploy)
-    packaging/clean-env-check.sh                       # run both in a bubblewrap sandbox without host Qt/codecs
+    sudo cmake --install build-bonbon --prefix /usr/local     # binary, encoders, .desktop, icon, MIME types
+    make bonbon-package                                       # or: (cd build-bonbon && cpack)
+                                                              #   and packaging/build-appimage.sh build-bonbon
+    packaging/clean-env-check.sh                              # run both in a bubblewrap sandbox without host Qt/codecs
 
-The release tarball and AppImage are also published split into parts of at most 22 MB
-(`split -b 22M -d -a 1 <file> <file>.part`); join them with `cat <file>.part* > <file>` and compare the
-SHA-256.
+That produces `dist/bonbon_<version>_amd64.deb`, `dist/Bonbon-<version>-x86_64.AppImage`
+and `dist/bonbon-<version>-Linux.tar.gz`. A Libreworks build writes the corresponding
+`libreworks_` / `Libreworks-` names.
+
+The release tarball, AppImage and Windows zip / setup are also published split into parts
+of at most 22 MB (`split -b 22M -d -a 1 <file> <file>.part`); join them with
+`cat <file>.part* > <file>` and compare the SHA-256. The `.deb` and the source tarball
+are sent whole.
 
 The AppImage bundles the Qt `xcb` and `wayland` platform plugins, so it starts natively in both
 X11 and Wayland sessions; set `QT_QPA_PLATFORM=xcb` to force XWayland. The `.deb` recommends
@@ -407,20 +449,43 @@ HEVC decoder and encoder.
 The `.tar.gz` is self-contained (earlier tarballs held only the bare binary and
 needed the system Qt, which is why an earlier tarball failed with `libQt6Concurrent.so.6: cannot open shared
 object file`). It is the deployed AppImage tree: extract it anywhere and run
-`libreworks-<version>-Linux/usr/bin/libreworks` (or `./AppRun`). Every library the binary needs apart
+`bonbon-<version>-Linux/usr/bin/bonbon` (or `./AppRun`). Every library the binary needs apart
 from the base system is under `usr/lib` with an RPATH of `$ORIGIN/../lib`: Qt 6 (Core, Gui, Widgets,
 Concurrent, Svg, DBus, Wayland and XCB support), libtiff and its codecs, libwebp, giflib, libavif, libjxl,
 libheif, LibRaw, OpenEXR, libimagequant, zopfli, zstd and their dependencies. The libheif codec plugins
 (libde265, x265, dav1d) are in `usr/lib/libheif/plugins` and the MozJPEG / jpegli encoders (with libhwy)
-in `usr/lib/libreworks`. The Qt platform (xcb, wayland, offscreen), image-format, icon-engine and
+in `usr/lib/bonbon` (`usr/lib/libreworks` in a Libreworks package). The Qt platform (xcb, wayland, offscreen), image-format, icon-engine and
 platform-theme plugins are under `usr/plugins`, found through `usr/bin/qt.conf`. Like the AppImage it
 uses the host's glibc, libstdc++, OpenGL/EGL, X11/xcb, fontconfig and freetype (linuxdeploy's standard
 exclude list), so it needs glibc ≥ 2.38 (Debian 13, Ubuntu 24.04 or newer).
 
+### Snap
+
+`snap/snapcraft.yaml` is the official recipe: it builds Bonbon from the matching release tag,
+with `base: core24`, `grade: stable`, `confinement: strict`, and the `kde-neon-6` extension
+(Qt 6.8+). Extra plugs are `home`, `removable-media` and `raw-input` (tablet evdev; not
+auto-connected), plus `desktop`, `desktop-legacy`, `wayland`, `x11` and `opengl`. Qt stylus
+events usually work through the `wayland` / `x11` plugs alone. If a Wacom or similar tablet
+is silent until connected:
+
+    sudo snap connect bonbon:raw-input
+
+`snap/snapcraft-local.yaml` is the same recipe with `source: .` for a local checkout.
+Snapcraft has no flag for an alternate project file, so use the helper:
+
+    snap/build-local.sh
+
+### Flatpak
+
+AppStream metadata lives in `packaging/io.github.librebon.BonBon.metainfo.xml`
+(app id `io.github.librebon.BonBon`) for a Flathub listing. The screenshot in that
+file is `data/screenshots/01-main.png`.
+
 ## Tests
 
-Run all six suites with `cd build && QT_QPA_PLATFORM=offscreen ctest`. `ui_smoke_test` also passes
-on a real X server, for example `xvfb-run -a ./build/ui_smoke_test`. (Earlier, its Export Preview zoom
+Run the full suite with `cd build-bonbon && QT_QPA_PLATFORM=offscreen ctest`.
+(`make test` runs the same suite in a Libreworks `build/`.) `ui_smoke_test` also passes
+on a real X server, for example `xvfb-run -a ./build-bonbon/ui_smoke_test`. (Earlier, its Export Preview zoom
 check failed only under Xvfb: with no window manager the dialog was never activated, so the main window's
 View shortcuts such as Ctrl+1 took the key before the preview pane. The pane now claims its zoom keys
 inside dialogs.)
@@ -493,7 +558,7 @@ inside dialogs.)
   * Drives the Red Eye Removal tool with real mouse clicks and drags on a synthetic red-eye image: the pupil turns dark and neutral while the catchlight, iris, sclera, skin and the other eye stay; soft edges, a drag over both eyes, no build-up, Darken, Strength and Tolerance, undo.
   * Drives the Path Scrubber with real mouse drags: − mode thins the middle of a stroke only (rendered column thinner, ends untouched), + mode thickens it, Alt-drag uses the opposite mode, the + / − cursor follows the mode and Alt, X swaps the mode with the tool active and the colours otherwise, Opacity fades, one undo step per drag, `.lwd` and SVG round trips (the exported SVG renders tapered).
   * Drives the canvas right-click menu on a vector, a bitmap, text, several objects and the empty canvas, with real context-menu events and a right button press through the window: the object under the pointer is selected, the menu is context sensitive and reuses the menu bar's actions (shortcuts included), Paste Attributes copies fill and opacity in one undo step, Lock / Unlock All and Hide / Show All work, grid toggles and the pixel-selection menu, and Properties shows the Property Inspector.
-  * Checks File > New against the clipboard: no image and text keep 660 × 440 with no note; a decoded image, PNG bytes with `pHYs` (300 ppi, unit conversion to in / cm), JPEG / BMP density, a header-only 40000 × 30000 PNG (sized in under 0.5 s, limited to 16000), a copied image file URL, and Libreworks' own copied objects (their bounds and 144 ppi) fill the size and note; typed values win; the dialog follows clipboard changes while open; File > New makes an empty canvas of that size and leaves the clipboard alone.
+  * Checks File > New against the clipboard: no image and text keep 660 × 440 with no note; a decoded image, PNG bytes with `pHYs` (300 ppi, unit conversion to in / cm), JPEG / BMP density, a header-only 40000 × 30000 PNG (sized in under 0.5 s, limited to 16000), a copied image file URL, and Bonbon's own copied objects (their bounds and 144 ppi) fill the size and note; typed values win; the dialog follows clipboard changes while open; File > New makes an empty canvas of that size and leaves the clipboard alone.
   * Checks that themed icons draw exactly like plain pixmap icons (see `docs/panel-icons-compare.png`, made with `tools/icon-compare/`).
 
 ## Known limitations
@@ -508,7 +573,7 @@ inside dialogs.)
 * **Content-Aware Fill** is a local PatchMatch: very large holes or holes next to strong structure can show repeats; it searches a margin around the hole (at least 48 px) rather than the whole image.
 * Images are edited at 8 bits per channel: 16-bit and float imports (TIFF, PSD, XCF, PNG, Netpbm, HDR formats) are reduced to 8 bits, and 16-bit TIFF / PNG export stores the 8-bit values scaled (v × 257).
 * Multi-page TIFFs open as frames, not layers.
-* **Fireworks PNGs**: the editable data in Macromedia's `mkBF` / `mkTS` / `mkBS` / `mkBT` chunks is an undocumented, proprietary format, so those files open as their flattened image (a note says so). Libreworks' own editable PNG keeps everything.
+* **Fireworks PNGs**: the editable data in Macromedia's `mkBF` / `mkTS` / `mkBS` / `mkBT` chunks is an undocumented, proprietary format, so those files open as their flattened image (a note says so). Bonbon's own editable PNG keeps everything.
 * **PDF** is export only (there is no PDF renderer among the dependencies).
 * **Groups in layered formats** (PSD / ORA / XCF): groups are written as folders only when a layer holds exactly one group with no mask and no Live Effects; other layers (and masked or effected groups) are flattened into one raster layer. Imported group folders do not keep PSD/XCF layer masks or clipping; ORA `isolation` is read as isolated. PSD adjustment, fill and text layers keep only their pixels. Layered exports rasterise vector objects.
 * **SVG** import keeps `<g>` as groups, but files using `use`, `clipPath`, `mask`, `filter`, `pattern`, `marker`, `foreignObject` or `textPath` open as a single bitmap; SVG export embeds effects and textured objects as images.
@@ -516,22 +581,22 @@ inside dialogs.)
 * **ICNS** JPEG 2000 entries are skipped (no JPEG 2000 decoder); the other entries open.
 * **Camera RAW** is import only, 8 bits, with LibRaw's default demosaic and the camera white balance.
 * **HEIC** export needs the x265 plugin; HDR / 10-bit HEIC opens at 8 bits.
-* **File > New** reads the system clipboard only: Libreworks' own copied objects in *another* Libreworks window are sized from the image it put on the clipboard (their exact bounds are known only in the same process). Opening an image file does not read its resolution (new documents get it from File > New or a `.lwd`).
+* **File > New** reads the system clipboard only: Bonbon's own copied objects in *another* Bonbon window are sized from the image it put on the clipboard (their exact bounds are known only in the same process). Opening an image file does not read its resolution (new documents get it from File > New or a `.lwd`).
 * **Tiny compression** keeps the lossless PNG when libimagequant cannot meet the minimum quality (for example on very colourful synthetic images).
 * **Trace Bitmap**: *Put on a new layer* creates a layer *Trace of &lt;name&gt;*; tick *Output as a group* to get a group instead (or both, for a group on the new layer).
 * **Replace Color** is a tool in the Rubber Stamp flyout (and a filter), not a separate toolbar button.
 * There is no true indexed colour mode (see Convert to Indexed above).
 * **Groups**: a mask is one object (several pasted objects become one mask group); masks cannot themselves be masked through the Mask menu. Selecting a member in the Layers panel enters its group. Masks of groups inside a symbol are edited in the symbol's tab only.
 * **Pixel-art scalers**: Super Eagle can differ from ScummVM by ±1 in a channel and xBR from ffmpeg by ±1 (rounding); xBRZ has no independent reference and is covered by property tests only. Factors a method does not have natively are reached by chaining passes and then resampling down with nearest neighbour; shrinking always uses nearest neighbour. Object scaling with a pixel-art method happens at render time and is cached at the object's document size, so the canvas zoom still uses the normal zoom filter; objects whose scaled size exceeds 64 megapixels fall back to the normal filter. The Export *Scale* applies to bitmap formats (and the image of an Editable PNG); PSD, ORA, XCF, SVG and PDF exports ignore it. **Upscale** works on whole bitmaps and ignores the pixel selection, and skips bitmaps whose result would exceed 256 megapixels.
+* Wayland support is built and packaged but has only been run headless; it has not been tested in a live compositor.
 
 ## Licences
 
-Libreworks links these libraries; their licences apply to the binaries:
+Bonbon links these libraries; their licences apply to the binaries:
 
 * **libimagequant** (Tiny compression) is **GPL-3.0-or-later**. Builds that link it — the `.deb`, the tarball and the AppImage made by this repository — must therefore be distributed under the GPL v3 or later as a whole. To avoid this, build without `libimagequant-dev` installed: Tiny compression is then disabled.
 * **MozJPEG**: IJG licence, Modified BSD and zlib licences (as libjpeg-turbo). **jpegli** (from libjxl): BSD-3-Clause. **Highway**: Apache-2.0 / BSD-3-Clause.
 * **Zopfli**: Apache-2.0. **bcdec** (bundled source): MIT or Unlicense. **LibRaw**: LGPL-2.1 or CDDL-1.0. **libheif**: LGPL-3.0 (its x265 plugin pulls in x265, GPL-2.0-or-later; libde265 is LGPL-3.0). **OpenEXR**: BSD-3-Clause. **zstd**: BSD / GPL-2.0 dual.
-* **Pixel-art scalers**: **hqx** and **xBR** come from libxbr-standalone (from ffmpeg; `third_party/libxbr`), **LGPL-2.1-or-later**. **xBRZ** 1.8 (`third_party/xbrz`) is **GPL-3.0**. **MMPX** follows McGuire & Gagiu's reference code, **MIT**. **2xSaI / Super 2xSaI / Super Eagle** are derived from ScummVM's implementation, **GPL-2.0-or-later**. EPX / Scale2x / Eagle are public algorithms. Because xBRZ and the SaI code are GPL, every Libreworks binary is distributed under the GPL v3 or later as a whole (as with libimagequant above).
+* **Pixel-art scalers**: **hqx** and **xBR** come from libxbr-standalone (from ffmpeg; `third_party/libxbr`), **LGPL-2.1-or-later**. **xBRZ** 1.8 (`third_party/xbrz`) is **GPL-3.0**. **MMPX** follows McGuire & Gagiu's reference code, **MIT**. **2xSaI / Super 2xSaI / Super Eagle** are derived from ScummVM's implementation, **GPL-2.0-or-later**. EPX / Scale2x / Eagle are public algorithms. Because xBRZ and the SaI code are GPL, every Bonbon binary is distributed under the GPL v3 or later as a whole (as with libimagequant above).
 * Qt 6 is used under the LGPL v3.
 * **Trace Bitmap** is an independent implementation of the published Potrace algorithm (Selinger 2003) and contains no Potrace source, so Potrace's GPL does not apply to it.
-* Wayland support is built and packaged but has only been run headless; it has not been tested in a live compositor.

@@ -163,6 +163,8 @@ Fmt fromExtension(const QString &pathOrExt);
 
 bool read(const QString &path, ImageSeq &out, QString *err = nullptr);
 bool readData(const QByteArray &data, ImageSeq &out, QString *err = nullptr);
+// LIB-16: decode bytes already read from `path`, with the same extension fallback as read(path)
+bool readData(const QByteArray &data, const QString &path, ImageSeq &out, QString *err = nullptr);
 bool write(const QString &path, const ImageSeq &seq, const ExportOptions &opt, QString *err = nullptr);
 // v0.3.1 export scale: every frame resized to pct % (at least 1 px) with a Resample entry (pixelscale)
 ImageSeq scaleSeq(const ImageSeq &seq, int pct, int resample);

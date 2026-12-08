@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QUrl>
 #include "io/ImageIO.h"
+#include "io/DocIO.h"
 #include <QTabletEvent>
 #include "core/AutoShape.h"
 #include "core/FxExtra.h"
@@ -33,6 +34,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QPainter>
+#include <QScopeGuard>
 #include <QGuiApplication>
 #include <QPainterPathStroker>
 #include <QtMath>
@@ -653,6 +655,46 @@ const QVector<Canvas::SelOutline> &Canvas::selectionOutlines(const QVector<VObje
     return m_selOutlines;
 }
 
+// LIB-15: smart guide lines (magenta two-tone lines across the whole view while a drag snaps).
+// The view cache holds no overlays, and a partial repaint only redraws its own rectangle, so a line
+// that moved or went away stayed on screen wherever the partial update did not reach: streaks.
+// Track the lines as painted and repaint the strips of the old and the new ones when they differ.
+QRegion Canvas::smartGuideRegion(const QVector<double> &xs, const QVector<double> &ys, double zoom, QPointF origin) const
+{
+    QRegion r;
+    const double dpr = qMax(1.0, devicePixelRatioF());
+    // overlay::halo: a 3 px pen (1.5 px each side), antialiasing off; +1 px for raster rounding,
+    // rounded outward to whole device pixels (the backing store is in device pixels)
+    const double pad = std::ceil(2.5 * dpr) / dpr;
+    auto strip = [&](double lo, double hi, bool vert) {
+        const int a = int(std::floor(std::floor(lo * dpr) / dpr)) - 1;
+        const int b = int(std::ceil(std::ceil(hi * dpr) / dpr)) + 1;
+        r += vert ? QRect(a, 0, b - a + 1, height()) : QRect(0, a, width(), b - a + 1);
+    };
+    for (double x : xs) {
+        const double vx = std::floor(x * zoom + origin.x()) + 0.5;   // as paintEvent draws it (toView)
+        strip(vx - pad, vx + pad, true);
+    }
+    for (double y : ys) {
+        const double vy = std::floor(y * zoom + origin.y()) + 0.5;
+        strip(vy - pad, vy + pad, false);
+    }
+    return r.intersected(QRegion(rect()));
+}
+
+void Canvas::invalidateSmartGuides()
+{
+    const bool on = m_drag != Drag::None && (!m_snapX.isEmpty() || !m_snapY.isEmpty());
+    static const QVector<double> none;
+    const QVector<double> &cx = on ? m_snapX : none, &cy = on ? m_snapY : none;
+    const bool sameView = m_zoom == m_snapPaintedZoom && m_origin == m_snapPaintedOrigin;
+    if (sameView && on == m_snapPaintedOn && cx == m_snapPaintedX && cy == m_snapPaintedY) return;
+    const QRegion r = smartGuideRegion(m_snapPaintedX, m_snapPaintedY, m_snapPaintedZoom, m_snapPaintedOrigin)
+                    + smartGuideRegion(cx, cy, m_zoom, m_origin);
+    if (!r.isEmpty()) update(r);
+    // m_snapPainted* is only advanced by paintEvent, once the repaint covered the old strips.
+}
+
 void Canvas::paintEvent(QPaintEvent *e) {
     SymbolScope symScope(&m_doc->s.symbols);
     const QRect wr = e ? e->rect() : rect();
@@ -1030,6 +1072,27 @@ void Canvas::paintEvent(QPaintEvent *e) {
         && underMouse() && m_drag != Drag::Pan && (appState().prefs.brushSizeCursors || pathBrush)) {
         double r = (tool == Tool::PathScrubber ? appState().psSize : pathBrush ? appState().pathToolSize : appState().brushSize) * m_zoom / 2.0;
         overlay::sizeCircle(p, toView(m_hoverDoc), r);
+    }
+    // LIB-15: remember the smart guide lines now on screen (see invalidateSmartGuides)
+    {
+        const bool on = m_drag != Drag::None && (!m_snapX.isEmpty() || !m_snapY.isEmpty());
+        static const QVector<double> none;
+        const QVector<double> &cx = on ? m_snapX : none, &cy = on ? m_snapY : none;
+        const bool sameView = m_zoom == m_snapPaintedZoom && m_origin == m_snapPaintedOrigin;
+        if (!sameView || on != m_snapPaintedOn || cx != m_snapPaintedX || cy != m_snapPaintedY) {
+            const QRegion stale = (smartGuideRegion(m_snapPaintedX, m_snapPaintedY, m_snapPaintedZoom, m_snapPaintedOrigin)
+                                   + smartGuideRegion(cx, cy, m_zoom, m_origin))
+                                  - (e ? e->region() : QRegion(rect()));
+            if (stale.isEmpty()) {
+                m_snapPaintedX = cx;
+                m_snapPaintedY = cy;
+                m_snapPaintedOn = on;
+                m_snapPaintedZoom = m_zoom;
+                m_snapPaintedOrigin = m_origin;
+            } else {
+                update(stale);
+            }
+        }
     }
 }
 
@@ -2801,7 +2864,9 @@ void Canvas::finishGuide(bool keep) {
     update();
 }
 
+// LIB-15: at the end of an input event, repaint smart guide strips that changed (see invalidateSmartGuides)
 void Canvas::mousePressEvent(QMouseEvent *e) {
+    const auto snapGuideGuard = qScopeGuard([this] { invalidateSmartGuides(); });   // LIB-15
     // Pencil Left/Right colours: the other button while a stroke is under way is ignored
     if (m_drag == Drag::Paint && pencilTwoColorActive() && (e->button() == Qt::LeftButton || e->button() == Qt::RightButton)) return;
     m_tgtValid = false;   // smart snap targets are collected afresh for each drag
@@ -3300,6 +3365,7 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
 }
 
 void Canvas::mouseMoveEvent(QMouseEvent *e) {
+    const auto snapGuideGuard = qScopeGuard([this] { invalidateSmartGuides(); });   // LIB-15
     QPointF d = toDoc(e->position());
     m_hoverDoc = d;
     emit cursorMoved(d);
@@ -3818,6 +3884,7 @@ bool Canvas::pencilTwoColorActive() const {
 }
 
 void Canvas::mouseReleaseEvent(QMouseEvent *e) {
+    const auto snapGuideGuard = qScopeGuard([this] { invalidateSmartGuides(); });   // LIB-15
     // Pencil Left/Right colours: only the button that started the stroke ends it
     if (m_drag == Drag::Paint && pencilTwoColorActive() && e->button() != m_paintButton &&
         (e->button() == Qt::LeftButton || e->button() == Qt::RightButton))
@@ -4126,6 +4193,7 @@ Canvas::~Canvas() {
 }
 
 void Canvas::mouseDoubleClickEvent(QMouseEvent *e) {
+    const auto snapGuideGuard = qScopeGuard([this] { invalidateSmartGuides(); });   // LIB-15
     QPointF d = toDoc(e->position());
     Tool tool = effectiveTool();
     if (tool == Tool::PolyLasso && !m_poly.isEmpty()) {
@@ -4200,6 +4268,34 @@ void Canvas::dragMoveEvent(QDragMoveEvent *e) {
     else e->ignore();
 }
 
+// LIB-14: files dropped on the canvas go through the same importers as File > Import unless
+// Preferences > "Load images dragged onto canvas as flattened" is on. The file header decides the format
+// (SVG text, PSD "8BPS", PNG signature, ...); the extension is only used when the header is unknown.
+// Layered / vector formats (SVG, SVGZ, PSD, ORA, XCF) and editable PNGs (lwDC chunk) contribute their
+// objects and groups to the current layer, with the imported file's top-left at the drop point.
+// Returns the number of top-level objects added, or -1 to fall back to the flattened bitmap path.
+static int dropAsImportedObjects(Document *d, const QByteArray &data, const QString &path, const QPointF &at,
+                                 QSet<quint64> &sel, QStringList *notes) {
+    Fmt f = ImageIO::detect(data);
+    if (f == Fmt::Unknown) f = ImageIO::fromExtension(path);
+    if (!(docio::opensAsDocument(f) || docio::isEditablePng(data))) return -1;
+    std::unique_ptr<Document> src(docio::openData(data, f, QFileInfo(path).absolutePath(), nullptr, notes));
+    if (!src) return -1;
+    int added = 0;
+    const Frame &sf = src->s.frames.value(qBound(0, src->curFrame, qMax(0, int(src->s.frames.size()) - 1)));
+    for (int L = 0; L < sf.layers.size(); ++L) {
+        if (L < src->s.layers.size() && (src->s.layers[L].web || !src->s.layers[L].visible)) continue;
+        for (VObject o : sf.layers[L]) {
+            d->reassignIds(o);   // nested ids from the other document too
+            o.moveBy(at);
+            d->objects(d->drawingLayer()).append(o);
+            sel.insert(o.id);
+            ++added;
+        }
+    }
+    return added;
+}
+
 void Canvas::dropEvent(QDropEvent *e) {
     if (const quint64 id = droppedSymbol(e->mimeData(), m_doc)) {
         if (!m_doc->insertInstance(id, toDoc(e->position())).isEmpty()) m_doc->commit(QStringLiteral("Insert Symbol"));
@@ -4208,6 +4304,7 @@ void Canvas::dropEvent(QDropEvent *e) {
     }
     if (!mimeHasLocalImages(e->mimeData())) { e->ignore(); return; }
     const QPointF docPt = toDoc(e->position());
+    const bool flattened = appState().prefs.dropImagesFlattened;
     QSet<quint64> sel;
     int n = 0;
     QStringList documents;
@@ -4215,9 +4312,24 @@ void Canvas::dropEvent(QDropEvent *e) {
         if (!u.isLocalFile()) continue;
         const QString path = u.toLocalFile();
         if (brand::isNativeDocumentPath(path)) { documents << path; continue; }
+        QFile pf(path);
+        if (!pf.open(QIODevice::ReadOnly)) continue;
+        const QByteArray data = pf.readAll();
+        pf.close();
+        if (!flattened) {
+            QStringList notes;
+            const int added = dropAsImportedObjects(m_doc, data, path, docPt + QPointF(n * 12, n * 12), sel, &notes);
+            // LIB-16: only a drop that actually added objects counts; 0 (every layer hidden / web)
+            // falls through to the flattened bitmap path, and is ignored if that yields nothing.
+            if (added > 0) {
+                ++n;
+                if (!notes.isEmpty()) emit importNotes(QFileInfo(path).fileName(), notes);
+                continue;
+            }
+        }
         ImageSeq seq;
         QString err;
-        if (!ImageIO::read(path, seq, &err) || seq.frames.isEmpty()) continue;
+        if (!ImageIO::readData(data, path, seq, &err) || seq.frames.isEmpty()) continue;
         VObject o;
         o.id = m_doc->newId();
         o.type = ObjType::Bitmap;
@@ -4257,6 +4369,7 @@ void Canvas::dropEvent(QDropEvent *e) {
 }
 
 void Canvas::wheelEvent(QWheelEvent *e) {
+    const auto snapGuideGuard = qScopeGuard([this] { invalidateSmartGuides(); });   // LIB-15
     if (e->modifiers() & Qt::ControlModifier) {
         double f = e->angleDelta().y() > 0 ? 1.25 : 0.8;
         setZoom(m_zoom * f, e->position());

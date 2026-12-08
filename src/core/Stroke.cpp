@@ -2645,7 +2645,6 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         const bool fluid = look == Look::FluidSplatter;
         const bool isPaint = look == Look::PaintSplatter;
         walk(path, spaceStep(d, qMax(1.0, w * (fluid ? 0.85 : 0.6))), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             std::mt19937 rng = rngAt(in.seed, dist);
             const int n = fluid ? 3 + int(U(rng) * 4) : (isPaint ? 4 + int(U(rng) * 5) : 1);
@@ -2760,7 +2759,6 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         QPainterPath left, right;
         const double off = w * 0.22;
         walk(path, spaceStep(d, qMax(0.7, w * 0.15)), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const QPointF n(-dir.y(), dir.x());
             if (left.isEmpty()) { left.moveTo(pt + n * off); right.moveTo(pt - n * off); }
@@ -3066,7 +3064,6 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             QPolygonF line;
             QVector<double> dists;
             walk(path, spaceStep(d, qMax(0.8, w * 0.3)), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
                 const QPointF n(-dir.y(), dir.x());
                 const double turb = std::sin(dist * 0.21 + trail * 1.7 + (in.seed % 97) * 0.1)
@@ -3451,11 +3448,6 @@ PreviewLayout previewLayout(const Params &p, double width, const QSize &dest)
     if (L.work.width() > 2 * margin && L.work.height() > 2 * margin)
         L.path = previewCurve(QRectF(margin, margin, L.work.width() - 2 * margin, L.work.height() - 2 * margin));
     return L;
-}
-
-QSize previewWorkSize(const Params &p, double width, const QSize &dest)
-{
-    return previewLayout(p, width, dest).work;
 }
 
 QImage fitPreview(const QImage &painted, const QSize &dest, const QColor &background, int pad)

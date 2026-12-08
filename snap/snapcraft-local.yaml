@@ -1,5 +1,5 @@
 # Local-source variant of snap/snapcraft.yaml for test builds from this
-# checkout. Official releases use the GitHub v0.3.38 tag instead.
+# checkout. Official releases use the GitHub v0.3.39 tag instead.
 #   snap/build-local.sh
 #
 # Qt 6 comes from the kde-neon-6 extension (kf6-core24 / kde-qt6-core24-sdk),
@@ -8,7 +8,7 @@
 # the PopupSlider fix, so no extra snap workaround is required.
 name: bonbon
 title: Bonbon
-version: "0.3.38"
+version: "0.3.39"
 summary: Fireworks-style web image editor
 description: |
   Bonbon is a native image editor in the spirit of Macromedia Fireworks

@@ -1,7 +1,7 @@
 # Snap packaging for Bonbon
 
-`snapcraft.yaml` is the official recipe: it builds Bonbon 0.3.38 from the
-`v0.3.38` tag, with `base: core24`, `grade: stable`, and `confinement: strict`.
+`snapcraft.yaml` is the official recipe: it builds Bonbon 0.3.39 from the
+`v0.3.39` tag, with `base: core24`, `grade: stable`, and `confinement: strict`.
 `snapcraft-local.yaml` is the same recipe with `source: .` for a local
 checkout (needed until the tag is pushed, and useful when a build should
 follow the current Git revision).

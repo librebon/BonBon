@@ -179,8 +179,6 @@ struct PreviewLayout {
 };
 // Working buffer, scale and S-curve for a preview of `dest`.
 PreviewLayout previewLayout(const Params &p, double width, const QSize &dest);
-// Working-buffer size for a preview of `dest`, padded by paintedRadius (capped).
-QSize previewWorkSize(const Params &p, double width, const QSize &dest);
 // Scale a transparent painted buffer into `dest` on `background`, uniformly fitted.
 QImage fitPreview(const QImage &painted, const QSize &dest, const QColor &background, int pad = 8);
 // Paint the preview curve into an unscaled transparent working image (same policy as renderPreview).

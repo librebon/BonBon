@@ -55,6 +55,13 @@ static VObject makeRect(Document &d, const QRectF &r, const QColor &c) {
     return o;
 }
 
+// LIB-14: leaf (non-group) objects, descending into groups
+static int countLeafObjects(const QVector<VObject> &v) {
+    int n = 0;
+    for (const VObject &o : v) n += o.type == ObjType::Group ? countLeafObjects(o.children) : 1;
+    return n;
+}
+
 class V048 : public QObject {
     Q_OBJECT
     std::unique_ptr<MainWindow> w;
@@ -328,6 +335,84 @@ private slots:
         QVERIFY2(filt.contains(QStringLiteral("*.lwd")), qPrintable(filt));
         QVERIFY(brand::isNativeDocumentPath(QStringLiteral("doc.bon")));
         QVERIFY(brand::isNativeDocumentPath(QStringLiteral("doc.lwd")));
+    }
+
+    // LIB-14: files dropped on the canvas use the File > Import importers (SVG -> editable vectors / groups)
+    // unless Preferences > "Load images dragged onto canvas as flattened" is on.
+    void canvasDropImportsSvgAsVectorsUnlessFlattened() {
+        QTemporaryDir dir;
+        const QString svg = dir.filePath(QStringLiteral("three.svg"));
+        {
+            QFile f(svg);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"80\" viewBox=\"0 0 100 80\">"
+                    "<rect x=\"10\" y=\"10\" width=\"30\" height=\"20\" fill=\"#ff0000\"/>"
+                    "<circle cx=\"70\" cy=\"25\" r=\"15\" fill=\"#0000ff\"/>"
+                    "<g id=\"grp\"><rect x=\"10\" y=\"50\" width=\"20\" height=\"20\" fill=\"#00ff00\"/>"
+                    "<ellipse cx=\"60\" cy=\"60\" rx=\"20\" ry=\"10\" fill=\"#ffff00\"/></g></svg>");
+        }
+        const QString noext = dir.filePath(QStringLiteral("three-no-extension"));
+        QVERIFY(QFile::copy(svg, noext));
+
+        const bool savedPref = appState().prefs.dropImagesFlattened;
+        QVERIFY2(!savedPref, "flattened drop preference must default to off");
+
+        auto drop = [&](Canvas *c, const QString &path) {
+            auto *mime = new QMimeData;
+            mime->setUrls({QUrl::fromLocalFile(path)});
+            QDropEvent ev(c->toView(QPointF(30, 25)), Qt::CopyAction, mime, Qt::LeftButton, Qt::NoModifier);
+            static_cast<QObject *>(c)->event(&ev);
+            drainEvents();
+            delete mime;
+            return ev.isAccepted();
+        };
+
+        // default: vector import at the drop point (30, 25)
+        {
+            Document *d = Document::createNew(300, 200, Qt::white);
+            Canvas *c = w->addDocument(d)->canvas();
+            c->resize(400, 300);
+            drainEvents();
+            const int before = d->objects(d->drawingLayer()).size();
+            QVERIFY(drop(c, svg));
+            const auto &objs = d->objects(d->drawingLayer());
+            const int top = objs.size() - before;
+            const int leaves = countLeafObjects(objs.mid(before));
+            qInfo("LIB-14 SVG drop (default): %d top-level object(s), %d leaf object(s)", top, leaves);
+            for (int i = before; i < objs.size(); ++i)
+                qInfo("  top-level #%d type=%d name=%s bounds=(%.1f,%.1f %.1fx%.1f)", i - before, int(objs[i].type),
+                      qPrintable(objs[i].name), objs[i].bounds().x(), objs[i].bounds().y(), objs[i].bounds().width(), objs[i].bounds().height());
+            QVERIFY2(leaves >= 4, "SVG drop must bring in the individual SVG shapes");
+            QRectF b;
+            for (int i = before; i < objs.size(); ++i) b = b.isNull() ? objs[i].bounds() : b.united(objs[i].bounds());
+            // the SVG's content starts at (10, 10) in its own coordinates -> (40, 35) in the document
+            QVERIFY2(qAbs(b.left() - 40) < 1.0 && qAbs(b.top() - 35) < 1.0, qPrintable(QStringLiteral("placed at %1,%2").arg(b.left()).arg(b.top())));
+        }
+        // no extension: the header (<svg) decides
+        {
+            Document *d = Document::createNew(300, 200, Qt::white);
+            Canvas *c = w->addDocument(d)->canvas();
+            c->resize(400, 300);
+            drainEvents();
+            const int before = d->objects(d->drawingLayer()).size();
+            QVERIFY(drop(c, noext));
+            QVERIFY2(countLeafObjects(d->objects(d->drawingLayer()).mid(before)) >= 4, "extensionless SVG must be detected by its header");
+        }
+        // preference on: one flattened bitmap, as before
+        {
+            appState().prefs.dropImagesFlattened = true;
+            Document *d = Document::createNew(300, 200, Qt::white);
+            Canvas *c = w->addDocument(d)->canvas();
+            c->resize(400, 300);
+            drainEvents();
+            const int before = d->objects(d->drawingLayer()).size();
+            QVERIFY(drop(c, svg));
+            const auto &objs = d->objects(d->drawingLayer());
+            QCOMPARE(objs.size() - before, 1);
+            QCOMPARE(objs.last().type, ObjType::Bitmap);
+            qInfo("LIB-14 SVG drop (flattened pref on): %d object, type=%d", objs.size() - before, int(objs.last().type));
+            appState().prefs.dropImagesFlattened = savedPref;
+        }
     }
 };
 

@@ -84,8 +84,6 @@ private slots:
         auto *ptr = w.findChild<FlyoutToolButton *>(QStringLiteral("tool_Pointer"));
         auto *pen = w.findChild<FlyoutToolButton *>(QStringLiteral("tool_Pen"));
         QVERIFY(ptr && pen);
-        QVERIFY(!ptr->chevronOnHover());
-        QVERIFY(!pen->chevronOnHover());
 
         FindPanel fp;
         auto *what = fp.findChild<QComboBox *>(QStringLiteral("findWhat"));

@@ -90,6 +90,10 @@ PreferencesDialog::PreferencesDialog(QWidget *parent, int initialTab) : QDialog(
     m_pasteAtMouse->setObjectName(QStringLiteral("prefPasteAtMouse"));
     m_pasteAtMouse->setToolTip(QStringLiteral("When on, Paste (Edit menu or shortcut) centres the pasted content on the mouse pointer if it is over the canvas. If the pointer is elsewhere, placement is unchanged. Paste in Place is not affected."));
     gf->addRow(m_pasteAtMouse);
+    m_dropImagesFlattened = new QCheckBox(QStringLiteral("Load images dragged onto canvas as flattened"));
+    m_dropImagesFlattened->setObjectName(QStringLiteral("prefDropImagesFlattened"));
+    m_dropImagesFlattened->setToolTip(QStringLiteral("When off (default), files dropped onto the canvas are imported the same way as File > Import: SVG files become individual editable vector objects and groups, and PSD, OpenRaster, XCF and editable PNG files keep their layers and objects. When on, every dropped image becomes one flattened bitmap."));
+    gf->addRow(m_dropImagesFlattened);
     m_useSystemIcons = new QCheckBox(QStringLiteral("Use system icon theme"));
     m_useSystemIcons->setObjectName(QStringLiteral("prefUseSystemIcons"));
     m_useSystemIcons->setToolTip(QStringLiteral("When off (default), %1 uses its bundled GNOME-Wine icons, hue-shifted to match the current interface theme. When on, toolbar and menu icons come from the desktop icon theme.").arg(brand::name()));
@@ -674,6 +678,7 @@ void PreferencesDialog::setPrefs(const Prefs &p) {
     m_tabEraser->setChecked(p.tabletEraser);
     if (m_carryToolSettings) m_carryToolSettings->setChecked(p.carryToolSettings);
     if (m_pasteAtMouse) m_pasteAtMouse->setChecked(p.pasteAtMouse);
+    if (m_dropImagesFlattened) m_dropImagesFlattened->setChecked(p.dropImagesFlattened);
     if (m_useSystemIcons) m_useSystemIcons->setChecked(p.useSystemIcons);
     if (m_useSystemFileDialogs) m_useSystemFileDialogs->setChecked(p.useSystemFileDialogs);
     {
@@ -756,6 +761,7 @@ Prefs PreferencesDialog::prefs() const {
     p.tabletEraser = m_tabEraser->isChecked();
     if (m_carryToolSettings) p.carryToolSettings = m_carryToolSettings->isChecked();
     if (m_pasteAtMouse) p.pasteAtMouse = m_pasteAtMouse->isChecked();
+    if (m_dropImagesFlattened) p.dropImagesFlattened = m_dropImagesFlattened->isChecked();
     if (m_useSystemIcons) p.useSystemIcons = m_useSystemIcons->isChecked();
     if (m_useSystemFileDialogs) p.useSystemFileDialogs = m_useSystemFileDialogs->isChecked();
     if (m_enableWebFeatures) p.enableWebFeatures = m_enableWebFeatures->isChecked();

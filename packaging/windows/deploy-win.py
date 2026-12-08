@@ -64,6 +64,35 @@ def main():
                 d = os.path.join(stage, "jpeg-encoders", f)
                 shutil.copy2(os.path.join(a.jpeg_dir, f), d)
                 subprocess.run([strip, "--strip-unneeded", d], check=True)
+    # libheif codec plugins, when the MSYS2 build ships them as separate DLLs.
+    # Windows libheif often links the codecs directly (libde265 / libx265 / dav1d), in which
+    # case there is no plugin directory and the DLL closure below still bundles those codecs.
+    # The app looks for <exe>/libheif/plugins (HeifIO.cpp).
+    heif_plugin_dirs = [
+        os.path.join(a.sysroot, "lib", "libheif", "plugins"),
+        os.path.join(a.sysroot, "lib", "libheif"),
+        os.path.join(a.sysroot, "bin", "libheif", "plugins"),
+    ]
+    heif_plugins = []
+    for hd in heif_plugin_dirs:
+        if not os.path.isdir(hd):
+            continue
+        for f in sorted(os.listdir(hd)):
+            if f.lower().endswith(".dll") and f.lower().startswith("libheif"):
+                heif_plugins.append(os.path.join(hd, f))
+        if heif_plugins:
+            break
+    if heif_plugins:
+        dst_dir = os.path.join(stage, "libheif", "plugins")
+        os.makedirs(dst_dir, exist_ok=True)
+        for srcp in heif_plugins:
+            d = os.path.join(dst_dir, os.path.basename(srcp))
+            shutil.copy2(srcp, d)
+            subprocess.run([strip, "--strip-unneeded", d], check=True)
+        print(f"bundled {len(heif_plugins)} libheif plugin(s) in libheif/plugins")
+    else:
+        print("no separate libheif plugin DLLs in the sysroot (codecs are linked into libheif.dll)")
+
     # Qt plugins: platform, Windows 11/10 style, image formats, SVG icons
     plug = os.path.join(a.qt, "plugins")
     for sub, keep in (("platforms", ["qwindows.dll"]), ("styles", None), ("imageformats", None), ("iconengines", None)):

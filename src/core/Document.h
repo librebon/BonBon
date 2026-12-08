@@ -152,6 +152,7 @@ public:
     // has already restored the original value).
     enum class MergeEnd { KeepIfChanged, Cancel };
     void endMerge(MergeEnd how = MergeEnd::KeepIfChanged);
+    bool mergeActive() const { return m_mergeDepth > 0; }
     void resetHistory(const QString &label = QStringLiteral("Open"));
     // Stamp every bitmap with interpolation < 0 from Preferences (Open/import paths).
     void stampUnsetBitmaps();

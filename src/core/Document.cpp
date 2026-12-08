@@ -23,7 +23,7 @@
 Document::Document(QObject *parent) : QObject(parent) {
     grid.x = grid.y = qMax(1, coreprefs::gridSize);
     grid.color = QColor::fromRgba(coreprefs::gridColor);
-    m_hist.append({s, QStringLiteral("New"), {}, false, {}});
+    m_hist.append({s, QStringLiteral("New"), {}, false, {}, {}});
 }
 
 Document *Document::snapshot() const {
@@ -101,7 +101,7 @@ void Document::resetHistory(const QString &label) {
     // Open/import/new: freeze Preferences Scaling onto any unset bitmaps before history snapshot.
     stampUnsetBitmaps();
     m_hist.clear();
-    m_hist.append({s, label, {}, false, {}});
+    m_hist.append({s, label, {}, false, {}, {}});
     m_histIndex = 0;
     m_cleanIndex = 0;
     emit historyChanged();
@@ -273,7 +273,7 @@ void Document::commit(const QString &label, CommitMode mode) {
     }
     while (m_hist.size() > m_histIndex + 1) m_hist.removeLast();
     if (m_cleanIndex > m_histIndex) m_cleanIndex = -1;
-    m_hist.append({s, label, {}, false, {}});
+    m_hist.append({s, label, {}, false, {}, {}});
     m_histIndex = m_hist.size() - 1;
     trimHistory();
     validateSelection();

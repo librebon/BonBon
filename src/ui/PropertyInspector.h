@@ -2,6 +2,7 @@
 #include "AppState.h"
 #include "core/Document.h"
 #include <QPointer>
+#include <QFont>
 #include <QWidget>
 #include <functional>
 
@@ -26,6 +27,10 @@ public:
     explicit PropertyInspector(QWidget *parent = nullptr);
     void setDocument(Document *doc);
     void refresh();
+    // Coalesce the document signals that fire together (a history merge emits
+    // historyChanged and structureChanged) into one refresh on the next event-loop turn.
+    // Direct callers of refresh() stay synchronous.
+    void scheduleRefresh();
     // Reorder the selected objects' effects from `from` to `to` as one undo step.
     void reorderEffects(int from, int to, bool *moved = nullptr);
     Document *document() const { return m_doc; }
@@ -54,6 +59,7 @@ private:
 
     QPointer<Document> m_doc;
     bool m_updating = false;
+    bool m_refreshQueued = false;
     QStackedWidget *m_stack;
     class QScrollArea *m_scroll = nullptr;
     bool m_measuring = false;
@@ -124,8 +130,15 @@ public:
     QWidget *m_toolHost = nullptr;
     QWidget *m_toolOpts = nullptr;
     int m_toolOptsFor = -1;
+    bool m_comboFitValid = false;
+    int m_comboFitPage = -1;
+    int m_comboFitAvail = -1;
+    QFont m_comboFitFont;
     QList<std::function<void()>> m_toolSync;
     void buildToolOptions(Tool t);
+    // LIB-16: widen the visible page's combos; skipped on resize when the available width and font are
+    // unchanged since the last widening (force re-widens, e.g. after a theme or font change)
+    void widenVisibleCombos(bool force = false);
 public:
     // adds a Live Effect to the selection; one with settings opens its window first and is only added on OK
     void addEffect(EffectType t);

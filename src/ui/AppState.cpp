@@ -133,6 +133,7 @@ void AppState::loadPrefs() {
     p.customFontDir = st.value(QStringLiteral("customFontDir"), p.customFontDir).toString();
     p.carryToolSettings = st.value(QStringLiteral("carryToolSettings"), p.carryToolSettings).toBool();
     p.pasteAtMouse = st.value(QStringLiteral("pasteAtMouse"), p.pasteAtMouse).toBool();
+    p.dropImagesFlattened = st.value(QStringLiteral("dropImagesFlattened"), p.dropImagesFlattened).toBool();
     p.useSystemIcons = st.value(QStringLiteral("useSystemIcons"), p.useSystemIcons).toBool();
     p.useSystemFileDialogs = st.value(QStringLiteral("useSystemFileDialogs"), p.useSystemFileDialogs).toBool();
     // 0.3.22: ignore a leftover "usePolygonSlices" key in an old config.
@@ -202,6 +203,7 @@ void AppState::savePrefs() const {
     st.setValue(QStringLiteral("customFontDir"), p.customFontDir);
     st.setValue(QStringLiteral("carryToolSettings"), p.carryToolSettings);
     st.setValue(QStringLiteral("pasteAtMouse"), p.pasteAtMouse);
+    st.setValue(QStringLiteral("dropImagesFlattened"), p.dropImagesFlattened);
     st.setValue(QStringLiteral("useSystemIcons"), p.useSystemIcons);
     st.setValue(QStringLiteral("useSystemFileDialogs"), p.useSystemFileDialogs);
     st.remove(QStringLiteral("usePolygonSlices"));

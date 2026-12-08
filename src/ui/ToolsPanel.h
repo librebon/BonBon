@@ -23,8 +23,6 @@ public:
     QMenu *flyout() const { return m_menu; }
     Tool currentTool() const { return m_current; }
     void setCurrentTool(Tool t);         // icon + tooltip; does not change the active tool
-    void setChevronOnHover(bool on) { m_chevronOnHover = on; update(); }
-    bool chevronOnHover() const { return m_chevronOnHover; }
     QRect arrowRect() const;             // the clickable corner area
     void showFlyout();
     void activateShownTool();                   // appState().setTool(currentTool())
@@ -38,8 +36,6 @@ protected:
     void mousePressEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void contextMenuEvent(QContextMenuEvent *e) override;
-    void enterEvent(QEnterEvent *e) override;
-    void leaveEvent(QEvent *e) override;
 private:
     QList<Tool> m_tools;
     Tool m_current;
@@ -49,7 +45,6 @@ private:
     bool m_swallowRelease = false;
     bool m_pressDrag = false;   // flyout opened by the still-held left press: release over an item picks it
     QPoint m_pressPos;
-    bool m_chevronOnHover = false;
     Tool m_toolAtShow{};  // app tool when this flyout opened, for dismiss logic
 };
 

@@ -38,6 +38,11 @@
 #include <QCheckBox>
 #include <QKeyEvent>
 #include <QToolButton>
+#include <QToolTip>
+#include <QTransform>
+#include <QHelpEvent>
+#include <functional>
+#include <cmath>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -1424,6 +1429,153 @@ QColor NewDocumentDialog::canvasColor() const {
     }
 }
 
+
+// Fireworks-style 3x3 canvas anchor. One painted widget with a fixed size, so all
+// nine bordered cells stay visible in every theme (the old checkable QToolButtons
+// were drawn flat, and a form row could squash them). Index 0..8 is row-major;
+// 4 is the centre, matching SizeDialog::m_anchor and offsetFor().
+class AnchorGrid : public QWidget {
+public:
+    explicit AnchorGrid(QWidget *parent = nullptr) : QWidget(parent) {
+        setObjectName(QStringLiteral("canvasAnchor"));
+        setFixedSize(kSize, kSize);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        setFocusPolicy(Qt::StrongFocus);
+    }
+
+    void setOnChanged(std::function<void(int)> cb) { m_onChanged = std::move(cb); }
+    int anchor() const { return m_anchor; }
+
+    QSize sizeHint() const override { return {kSize, kSize}; }
+    QSize minimumSizeHint() const override { return {kSize, kSize}; }
+
+    static QString cellTip(int i) {
+        static const char *const kTips[9] = {
+            "Anchor top left", "Anchor top", "Anchor top right",
+            "Anchor left", "Anchor centre", "Anchor right",
+            "Anchor bottom left", "Anchor bottom", "Anchor bottom right",
+        };
+        return QString::fromLatin1(kTips[qBound(0, i, 8)]);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        const QPalette pal = palette();
+        const QColor bg = pal.color(QPalette::Base);
+        const QColor border = pal.color(QPalette::Dark);
+        const QColor ink = pal.color(QPalette::Text);
+        p.fillRect(rect(), bg);
+
+        // 1 px grid, crisp (fillRect, not a centred pen).
+        for (int i = 0; i <= 3; ++i) {
+            const int pos = i * kCell;
+            p.fillRect(pos, 0, 1, kSize, border);
+            p.fillRect(0, pos, kSize, 1, border);
+        }
+
+        const int ax = m_anchor % 3, ay = m_anchor / 3;
+        for (int i = 0; i < 9; ++i) {
+            const int cx = i % 3, cy = i / 3;
+            const QRect cell(cx * kCell + 1, cy * kCell + 1, kCell - 1, kCell - 1);
+            const int dx = cx - ax, dy = cy - ay;
+            const int cheb = qMax(qAbs(dx), qAbs(dy));
+            if (cheb == 0) drawAnchorMark(p, cell, ink);
+            else if (cheb == 1) drawArrow(p, cell, dx, dy, ink);
+        }
+    }
+
+    void mousePressEvent(QMouseEvent *e) override {
+        if (e->button() == Qt::LeftButton) {
+            const int i = cellAt(e->position().toPoint());
+            if (i >= 0) setAnchor(i);
+            setFocus(Qt::MouseFocusReason);
+        }
+        QWidget::mousePressEvent(e);
+    }
+
+    void keyPressEvent(QKeyEvent *e) override {
+        int ax = m_anchor % 3, ay = m_anchor / 3;
+        switch (e->key()) {
+        case Qt::Key_Left:  ax = qMax(0, ax - 1); break;
+        case Qt::Key_Right: ax = qMin(2, ax + 1); break;
+        case Qt::Key_Up:    ay = qMax(0, ay - 1); break;
+        case Qt::Key_Down:  ay = qMin(2, ay + 1); break;
+        default:
+            QWidget::keyPressEvent(e);
+            return;
+        }
+        setAnchor(ay * 3 + ax);
+        e->accept();
+    }
+
+    bool event(QEvent *e) override {
+        if (e->type() == QEvent::ToolTip) {
+            auto *he = static_cast<QHelpEvent *>(e);
+            const int i = cellAt(he->pos());
+            if (i >= 0) QToolTip::showText(he->globalPos(), cellTip(i), this, cellRect(i));
+            else QToolTip::hideText();
+            return true;
+        }
+        return QWidget::event(e);
+    }
+
+private:
+    // 3 cells of 18 px plus a 1 px outer border on the far edges: 55 px.
+    static constexpr int kCell = 18;
+    static constexpr int kSize = 3 * kCell + 1;
+
+    void setAnchor(int a) {
+        a = qBound(0, a, 8);
+        if (a == m_anchor) return;
+        m_anchor = a;
+        update();
+        if (m_onChanged) m_onChanged(m_anchor);
+    }
+
+    QRect cellRect(int i) const {
+        const int cx = i % 3, cy = i / 3;
+        return QRect(cx * kCell, cy * kCell, kCell + 1, kCell + 1);
+    }
+
+    int cellAt(const QPoint &p) const {
+        if (!rect().contains(p)) return -1;
+        const int cx = qBound(0, p.x() / kCell, 2);
+        const int cy = qBound(0, p.y() / kCell, 2);
+        return cy * 3 + cx;
+    }
+
+    static void drawAnchorMark(QPainter &p, const QRect &cell, const QColor &ink) {
+        const int s = 7;
+        const QRect mark(cell.center().x() - s / 2, cell.center().y() - s / 2, s, s);
+        p.fillRect(mark, ink);
+    }
+
+    static void drawArrow(QPainter &p, const QRect &cell, int dx, int dy, const QColor &ink) {
+        // Right-pointing arrow, rotated to (dx, dy).
+        QPolygonF arrow;
+        arrow << QPointF(-5.2, -1.15)
+              << QPointF(0.4, -1.15)
+              << QPointF(0.4, -3.3)
+              << QPointF(5.4, 0.0)
+              << QPointF(0.4, 3.3)
+              << QPointF(0.4, 1.15)
+              << QPointF(-5.2, 1.15);
+        QTransform tr;
+        tr.translate(cell.center().x() + 0.5, cell.center().y() + 0.5);
+        tr.rotateRadians(std::atan2(double(dy), double(dx)));
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(ink);
+        p.drawPolygon(tr.map(arrow));
+        p.restore();
+    }
+
+    int m_anchor = 4;
+    std::function<void(int)> m_onChanged;
+};
+
 // ---------------------------------------------------------------- SizeDialog
 SizeDialog::SizeDialog(bool canvas, int w, int h, QWidget *parent) : QDialog(parent), m_canvasMode(canvas), m_ow(w), m_oh(h) {
     setWindowTitle(canvas ? QStringLiteral("Canvas Size") : QStringLiteral("Image Size"));
@@ -1449,20 +1601,12 @@ SizeDialog::SizeDialog(bool canvas, int w, int h, QWidget *parent) : QDialog(par
             if (m_constrain->isChecked()) { QSignalBlocker b(m_w); m_w->setValue(qMax(1, qRound(v * double(m_ow) / m_oh))); }
         });
     } else {
-        auto *grid = new QGridLayout;
-        auto *group = new QButtonGroup(this);
-        for (int i = 0; i < 9; ++i) {
-            auto *b = new QToolButton;
-            b->setCheckable(true);
-            b->setFixedSize(22, 22);
-            b->setChecked(i == 4);
-            group->addButton(b, i);
-            grid->addWidget(b, i / 3, i % 3);
-        }
-        connect(group, &QButtonGroup::idClicked, this, [this](int id) { m_anchor = id; });
-        auto *wrap = new QWidget;
-        wrap->setLayout(grid);
-        f->addRow(QStringLiteral("Anchor:"), wrap);
+        auto *anchor = new AnchorGrid;
+        anchor->setOnChanged([this](int id) { m_anchor = id; });
+        f->addRow(QStringLiteral("Anchor:"), anchor);
+        const QString rowTip = QStringLiteral("Choose the point of the existing image that stays fixed when the canvas is resized. The arrows show the directions the canvas grows or shrinks.");
+        anchor->setToolTip(rowTip);
+        if (QWidget *lab = f->labelForField(anchor)) lab->setToolTip(rowTip);
     }
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);

@@ -212,6 +212,15 @@ QWidget *PropertyInspector::buildDocPage() {
     return w;
 }
 
+// LIB-15: an effects list whose preferred size is the old fixed 210 x 58 (so the Property
+// Inspector's minimum height is unchanged) but that may grow vertically with the panel.
+class PackedList : public QListWidget {
+public:
+    using QListWidget::QListWidget;
+    QSize sizeHint() const override { return QSize(210, 58); }
+    QSize minimumSizeHint() const override { return QSize(210, 58); }
+};
+
 QWidget *PropertyInspector::buildObjectPage() {
     auto *w = new QWidget;
     auto *h = new QHBoxLayout(w);
@@ -223,7 +232,8 @@ QWidget *PropertyInspector::buildObjectPage() {
         g->setSpacing(3);
         m_objType = new QLabel;
         m_objType->setObjectName(QStringLiteral("PITitle"));
-        g->addWidget(m_objType, 0, 0, 1, 4);
+        m_objType->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+        g->addWidget(m_objType, 0, 0, 1, 4, Qt::AlignLeft | Qt::AlignTop);
         m_name = new QLineEdit;
         m_name->setFixedWidth(150);
         g->addWidget(m_name, 1, 0, 1, 4);
@@ -269,6 +279,9 @@ QWidget *PropertyInspector::buildObjectPage() {
         sr->addWidget(small(QStringLiteral("Scaling:")));
         sr->addWidget(m_bmpScale, 1);
         g->addWidget(m_bmpScaleRow, 4, 0, 1, 4);
+        // LIB-15: keep the type label, name and W/H/X/Y packed at the top (Fireworks layout); a taller
+        // Property Inspector gives its extra height to an empty row below them, not to the rows between
+        g->setRowStretch(5, 1);
         connect(m_bmpScale, &QComboBox::currentIndexChanged, this, [this](int i) {
             if (m_updating || i < 0) return;
             applyToSelection(QStringLiteral("Bitmap Scaling"), [i](VObject &o) {
@@ -777,15 +790,17 @@ QWidget *PropertyInspector::buildObjectPage() {
     sep();
     // --- column 3: opacity, blend, effects
     {
+        // LIB-15: Opacity/Blend and the Effects +/- buttons stay packed at the top; the effects list
+        // takes all the remaining height of a taller Property Inspector
         auto *g = new QGridLayout;
         g->setSpacing(3);
         m_opacity = sspin(0, 100, QStringLiteral("%"), 0, 100);
         m_opacity->setObjectName(QStringLiteral("objOpacity"));
         m_blend = new QComboBox;
         m_blend->addItems(blendModeNames());
-        g->addWidget(small(QStringLiteral("Opacity:")), 0, 0);
-        g->addWidget(m_opacity, 0, 1);
-        g->addWidget(m_blend, 0, 2);
+        g->addWidget(small(QStringLiteral("Opacity:")), 0, 0, Qt::AlignTop);
+        g->addWidget(m_opacity, 0, 1, Qt::AlignTop);
+        g->addWidget(m_blend, 0, 2, Qt::AlignTop);
         g->addWidget(small(QStringLiteral("Effects:")), 1, 0);
         m_fxAdd = tbtn(QStringLiteral("+"), QStringLiteral("Add Live Effect"));
         m_fxDel = tbtn(QStringLiteral("-"), QStringLiteral("Remove effect"));
@@ -819,12 +834,14 @@ QWidget *PropertyInspector::buildObjectPage() {
         m_fxUp->setObjectName(QStringLiteral("fxUp"));
         m_fxDown->setObjectName(QStringLiteral("fxDown"));
         br->addWidget(m_fxAdd); br->addWidget(m_fxDel); br->addWidget(m_fxEdit); br->addWidget(m_fxUp); br->addWidget(m_fxDown); br->addStretch();
-        g->addLayout(br, 1, 1, 1, 2);
-        m_effects = new QListWidget;
+        g->addLayout(br, 1, 1, 1, 2, Qt::AlignTop);
+        m_effects = new PackedList;
         m_effects->setObjectName(QStringLiteral("fxList"));
         m_fxDel->setObjectName(QStringLiteral("fxDel"));
         m_fxEdit->setObjectName(QStringLiteral("fxEdit"));
-        m_effects->setFixedSize(210, 58);
+        m_effects->setFixedWidth(210);
+        m_effects->setMinimumHeight(58);   // size hint stays 210 x 58 (PackedList)
+        m_effects->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
         m_effects->setDragEnabled(true);
         m_effects->setAcceptDrops(true);
         m_effects->setDropIndicatorShown(false);
@@ -902,6 +919,9 @@ QWidget *PropertyInspector::buildObjectPage() {
         ff->ind = fxInd;
         m_effects->viewport()->installEventFilter(ff);
         g->addWidget(m_effects, 2, 0, 1, 3);
+        g->setRowStretch(0, 0);
+        g->setRowStretch(1, 0);
+        g->setRowStretch(2, 1);   // the effects list row takes the extra height
         h->addLayout(g);
         h->addStretch();
 
@@ -1338,7 +1358,6 @@ void fitPageCombos(QWidget *page, int avail)
 {
     if (!page || avail <= 0) return;
     const auto grids = page->findChildren<QGridLayout *>();
-    QList<QGridLayout *> top;
     for (QGridLayout *g : grids) {
         // only the page's own option grids, not nested dialogs
         if (g->parentWidget() && page->isAncestorOf(g->parentWidget()))
@@ -2147,7 +2166,11 @@ void PropertyInspector::buildToolOptions(Tool t) {
             avail = page->width() - m_toolTitle->width() - 14 - 16;
         }
         widenGridCombos(grid, avail);
-
+        // LIB-16: remember what this widening was for, so a resize with the same width skips it
+        m_comboFitValid = m_stack && m_stack->currentWidget() == m_toolHost->parentWidget();
+        m_comboFitPage = 2;
+        m_comboFitAvail = avail;
+        m_comboFitFont = font();
     }
     m_toolOpts->show();
 }
@@ -2156,10 +2179,10 @@ void PropertyInspector::setDocument(Document *doc) {
     if (m_doc) disconnect(m_doc, nullptr, this, nullptr);
     m_doc = doc;
     if (doc) {
-        connect(doc, &Document::selectionChanged, this, &PropertyInspector::refresh);
-        connect(doc, &Document::structureChanged, this, &PropertyInspector::refresh);
-        connect(doc, &Document::historyChanged, this, &PropertyInspector::refresh);
-        connect(doc, &Document::frameChanged, this, &PropertyInspector::refresh);
+        connect(doc, &Document::selectionChanged, this, &PropertyInspector::scheduleRefresh);
+        connect(doc, &Document::structureChanged, this, &PropertyInspector::scheduleRefresh);
+        connect(doc, &Document::historyChanged, this, &PropertyInspector::scheduleRefresh);
+        connect(doc, &Document::frameChanged, this, &PropertyInspector::scheduleRefresh);
     }
     refresh();
 }
@@ -2465,23 +2488,60 @@ void PropertyInspector::changeEvent(QEvent *e) {
         static const char *pending = "lw_piMeasurePending";
         if (!property(pending).toBool()) {
             setProperty(pending, true);
-            QTimer::singleShot(0, this, [this] { setProperty(pending, false); updateMinimumHeight(); });
+            QTimer::singleShot(0, this, [this] {
+                setProperty(pending, false);
+                updateMinimumHeight();
+                widenVisibleCombos(true);   // LIB-16: combo item widths follow the new theme / font
+            });
         }
     }
 }
 
+void PropertyInspector::widenVisibleCombos(bool force) {
+    if (m_measuring || !m_stack) return;
+    int page = -1, avail = 0;
+    if (m_toolOpts && m_toolHost && m_stack->currentWidget() == m_toolHost->parentWidget()) {
+        page = 2;
+        if (QWidget *p = m_toolHost->parentWidget())
+            avail = p->width() - (m_toolTitle ? m_toolTitle->width() : 0) - 14 - 16;
+    } else if (m_stack->currentIndex() == 1) {
+        page = 1;
+        if (QWidget *p = m_stack->widget(1)) avail = p->width() - 12;
+    } else {
+        return;
+    }
+    if (!force && m_comboFitValid && page == m_comboFitPage && avail == m_comboFitAvail && font() == m_comboFitFont)
+        return;
+    if (page == 2)
+        widenGridCombos(qobject_cast<QGridLayout *>(m_toolOpts->layout()), avail);
+    else
+        fitPageCombos(m_stack->widget(1), avail);
+    m_comboFitValid = true;
+    m_comboFitPage = page;
+    m_comboFitAvail = avail;
+    m_comboFitFont = font();
+}
+
 void PropertyInspector::resizeEvent(QResizeEvent *e) {
     QWidget::resizeEvent(e);
-    if (m_measuring) return;
-    if (m_toolOpts && m_toolHost && m_stack && m_stack->currentWidget() == m_toolHost->parentWidget()) {
-        int avail = 0;
-        if (QWidget *page = m_toolHost->parentWidget())
-            avail = page->width() - (m_toolTitle ? m_toolTitle->width() : 0) - 14 - 16;
-        widenGridCombos(qobject_cast<QGridLayout *>(m_toolOpts->layout()), avail);
-    } else if (m_stack && m_stack->currentIndex() == 1) {
-        if (QWidget *page = m_stack->widget(1))
-            fitPageCombos(page, page->width() - 12);
+    widenVisibleCombos();
+}
+
+void PropertyInspector::scheduleRefresh() {
+    // Outside a history merge, refresh now so callers that inspect the inspector
+    // before returning to the event loop (tests, dialogs) see the new state.
+    // Inside a merge, historyChanged and structureChanged both fire on every tick:
+    // coalesce them into one refresh on the next turn.
+    if (!m_doc || !m_doc->mergeActive()) {
+        refresh();
+        return;
     }
+    if (m_refreshQueued) return;
+    m_refreshQueued = true;
+    QMetaObject::invokeMethod(this, [this] {
+        m_refreshQueued = false;
+        refresh();
+    }, Qt::QueuedConnection);
 }
 
 void PropertyInspector::refresh() {

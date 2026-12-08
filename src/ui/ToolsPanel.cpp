@@ -123,22 +123,9 @@ void FlyoutToolButton::paintEvent(QPaintEvent *e) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, false);
     p.setPen(Qt::NoPen);
-    if (m_chevronOnHover && !underMouse()) return;
     p.setBrush(isEnabled() ? theme::color("arrow") : theme::color("disabled"));
     const int r = width() - 2, b = height() - 2;
     p.drawPolygon(QPolygon({QPoint(r, b - 5), QPoint(r, b), QPoint(r - 5, b)}));
-}
-
-void FlyoutToolButton::enterEvent(QEnterEvent *e)
-{
-    QToolButton::enterEvent(e);
-    if (m_chevronOnHover) update();
-}
-
-void FlyoutToolButton::leaveEvent(QEvent *e)
-{
-    QToolButton::leaveEvent(e);
-    if (m_chevronOnHover) update();
 }
 
 void FlyoutToolButton::mousePressEvent(QMouseEvent *e) {

@@ -399,10 +399,7 @@ bool readData(const QByteArray &data, ImageSeq &out, QString *err) {
     return finish(readAs(data, detect(data), out, err), out);
 }
 
-bool read(const QString &path, ImageSeq &out, QString *err) {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) { codec::setErr(err, QStringLiteral("Cannot open %1: %2").arg(path, f.errorString())); return false; }
-    const QByteArray data = f.readAll();
+bool readData(const QByteArray &data, const QString &path, ImageSeq &out, QString *err) {
     Fmt fmt = detect(data);
     const Fmt ext = fromExtension(path);
     // formats without a reliable magic number, and TIFF-based camera RAW files (NEF, ARW, DNG ...)
@@ -411,6 +408,12 @@ bool read(const QString &path, ImageSeq &out, QString *err) {
     else if ((fmt == Fmt::ICO || fmt == Fmt::CUR) && (ext == Fmt::TGA)) fmt = Fmt::TGA;
     out = ImageSeq();
     return finish(readAs(data, fmt, out, err), out);
+}
+
+bool read(const QString &path, ImageSeq &out, QString *err) {
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly)) { codec::setErr(err, QStringLiteral("Cannot open %1: %2").arg(path, f.errorString())); return false; }
+    return readData(f.readAll(), path, out, err);
 }
 
 static bool writeViaQt(QByteArray &out, const QImage &img, const char *fmt, int quality, QString *err) {

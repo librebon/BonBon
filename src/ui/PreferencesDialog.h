@@ -55,6 +55,7 @@ private:
     KeyboardPrefsPage *m_keyboard = nullptr;
     QCheckBox *m_carryToolSettings = nullptr;
     QCheckBox *m_pasteAtMouse = nullptr;
+    QCheckBox *m_dropImagesFlattened = nullptr;
     QCheckBox *m_useSystemIcons = nullptr;
     QCheckBox *m_useSystemFileDialogs = nullptr;
     QCheckBox *m_enableWebFeatures = nullptr;

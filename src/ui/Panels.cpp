@@ -391,12 +391,6 @@ int PanelStack::minExpandedHeight(CollapsiblePanel *cp) const {
     return qMax(cp->headerHeight() + qMax(hint, 48) + 2, cp->minimumSizeHint().height());
 }
 
-CollapsiblePanel *PanelStack::nextExpanded(int after) const {
-    for (int i = after + 1; i < m_panels.size(); ++i)
-        if (!m_panels[i]->isCollapsed()) return m_panels[i];
-    return nullptr;
-}
-
 int PanelStack::panelHeight(int i) const
 {
     if (i < 0 || i >= m_panels.size()) return 0;

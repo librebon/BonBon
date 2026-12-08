@@ -127,6 +127,8 @@ struct Prefs {
     // 0.3.7: when on, last-used tool options carry to new documents and persist in QSettings
     bool carryToolSettings = false;
     bool pasteAtMouse = false;              // Paste centres on pointer when over the canvas
+    bool dropImagesFlattened = false;      // LIB-14: off (default) = files dropped on the canvas go through the File > Import importers
+                                           // (SVG as editable vectors, PSD / ORA / XCF as layers, editable PNG as objects); on = one flattened bitmap
     bool useSystemIcons = false;           // 0.3.8: off = bundled GNOME-Wine (hue-shifted); on = system theme
     bool useSystemFileDialogs = false;     // 0.3.19: off = Qt non-native (themed) dialog; on = platform native
     bool enableWebFeatures = false;       // 0.3.22: off (default) hides the Web tools section, Insert Slice/Hotspot, and slice export commands. Existing slices stay visible on the canvas, in Layers, and in the inspector. Documents still load, round-trip and export unchanged.
