@@ -43,6 +43,7 @@ public:
 protected:
     void changeEvent(QEvent *e) override;
     void resizeEvent(QResizeEvent *e) override;
+    void showEvent(QShowEvent *e) override;
 signals:
     void canvasSizeRequested();
     void imageSizeRequested();
@@ -63,6 +64,7 @@ private:
     QStackedWidget *m_stack;
     class QScrollArea *m_scroll = nullptr;
     bool m_measuring = false;
+    bool m_shown = false;   // contentHeight(): the pages have been laid out on screen at least once
     // doc page
     QLabel *m_docTitle, *m_docInfo;
     ColorButton *m_canvasColor;

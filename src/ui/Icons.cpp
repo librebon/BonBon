@@ -10,6 +10,7 @@
 #include <functional>
 #include <QPainter>
 #include <QFile>
+#include <QVariant>
 #include <QDebug>
 #include <QPainterPath>
 #include <QtMath>
@@ -672,7 +673,24 @@ QPixmap appIcon(int size) {
 #endif
 }
 
+static QIcon buildAppIcon();
+
 QIcon appIconIcon() {
+    // Built once per process (main() and MainWindow both ask for it); the
+    // cached copy lives on the application object so it is destroyed with it
+    // rather than in static destruction after QGuiApplication is gone.
+    static const char* kCacheProp = "_lw_appIconCache";
+    if (QCoreApplication* app = QCoreApplication::instance()) {
+        const QVariant cached = app->property(kCacheProp);
+        if (cached.isValid()) return qvariant_cast<QIcon>(cached);
+    }
+    QIcon ic = buildAppIcon();
+    if (QCoreApplication* app = QCoreApplication::instance())
+        app->setProperty(kCacheProp, QVariant::fromValue(ic));
+    return ic;
+}
+
+static QIcon buildAppIcon() {
     QIcon ic;
 #if LW_IS_BONBON
     static const int kSizes[] = {16, 22, 24, 32, 48, 64, 128, 256, 512};

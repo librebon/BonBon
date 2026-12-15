@@ -484,7 +484,12 @@ void PanelStack::applyHeights() {
             cp->setMaximumHeight(h);
             changed = true;
         }
-        m_layout->setStretchFactor(cp, 0);
+        // Panels are inserted with stretch 0 and nothing changes it. Only set it
+        // when it differs: setStretchFactor() invalidates the layout, which posts
+        // a LayoutRequest that lands back in event() -> applyHeights(), so an
+        // unconditional call here kept the UI thread in an endless layout loop.
+        if (m_layout->stretch(m_layout->indexOf(cp)) != 0)
+            m_layout->setStretchFactor(cp, 0);
     }
     const int total = totalHeight();
     if (minimumHeight() != total) {

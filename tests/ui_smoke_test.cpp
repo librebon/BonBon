@@ -5324,6 +5324,109 @@ private slots:
         as.setTool(Tool::Pointer);
     }
 
+    // Copying a resized bitmap hands other applications exactly its current box: the scaled pixels,
+    // no transparent padding the size of the original image (and no cropping when it was scaled up).
+    void copyResizedBitmap() {
+        DocumentView *v = w->addDocument(Document::createNew(400, 300, Qt::white));
+        QCoreApplication::processEvents();
+        Document *d = v->doc();
+        auto addBitmap = [&](const QRectF &box, const QSize &px) {
+            VObject o;
+            o.id = d->newId();
+            o.type = ObjType::Bitmap;
+            o.name = QStringLiteral("Bitmap");
+            o.image = QImage(px, QImage::Format_ARGB32_Premultiplied);
+            o.image.fill(qRgb(200, 60, 30));
+            o.strokeOn = false;
+            o.fillOn = false;
+            o.rect = box;
+            d->objects(d->drawingLayer()).append(o);
+            d->commit(QStringLiteral("test"));
+            return o.id;
+        };
+        // no fully transparent row or column on any side
+        auto tight = [](const QImage &im) {
+            auto rowOpaque = [&](int y) { for (int x = 0; x < im.width(); ++x) if (qAlpha(im.pixel(x, y)) > 0) return true; return false; };
+            auto colOpaque = [&](int x) { for (int y = 0; y < im.height(); ++y) if (qAlpha(im.pixel(x, y)) > 0) return true; return false; };
+            return rowOpaque(0) && rowOpaque(im.height() - 1) && colOpaque(0) && colOpaque(im.width() - 1);
+        };
+        auto copied = [&] { w->action(QStringLiteral("edit.copy"))->trigger(); return QApplication::clipboard()->image(); };
+
+        // unscaled: still its exact pixels
+        const quint64 a = addBitmap(QRectF(30, 20, 100, 60), QSize(100, 60));
+        d->selectOnly(a);
+        QImage im = copied();
+        QCOMPARE(im.size(), QSize(100, 60));
+        QVERIFY(tight(im));
+
+        // scaled down, scaled up, non-uniform
+        const QRectF boxes[] = {QRectF(30, 20, 40, 24), QRectF(30, 20, 250, 150), QRectF(30, 20, 50, 200), QRectF(30, 20, 220, 18)};
+        for (const QRectF &box : boxes) {
+            d->find(a)->rect = box;
+            d->commit(QStringLiteral("resize"));
+            d->selectOnly(a);
+            im = copied();
+            QCOMPARE(im.size(), QSize(int(box.width()), int(box.height())));
+            QVERIFY2(tight(im), "transparent border around a resized bitmap");
+            QCOMPARE(qAlpha(im.pixel(im.width() / 2, im.height() / 2)), 255);
+            // the in-app clipboard keeps the object itself: the paste is the resized box over the original pixels
+            const int before = countObjects(d);
+            w->action(QStringLiteral("edit.paste"))->trigger();
+            QCOMPARE(countObjects(d), before + 1);
+            VObject *p = d->find(*d->selection.begin());
+            QVERIFY(p && p->id != a && p->type == ObjType::Bitmap);
+            QCOMPARE(p->rect.size(), box.size());
+            QCOMPARE(p->image.size(), QSize(100, 60));
+            d->undo();
+            QCOMPARE(countObjects(d), before);
+        }
+
+        // rotated / skewed: the bounding box of the transformed bitmap
+        d->find(a)->rect = QRectF(30, 20, 100, 60);
+        d->find(a)->xform = QTransform().translate(80, 50).rotate(30).translate(-80, -50);
+        d->commit(QStringLiteral("rotate"));
+        d->selectOnly(a);
+        QRectF bb = d->find(a)->xform.mapRect(QRectF(30, 20, 100, 60));
+        im = copied();
+        QCOMPARE(im.size(), QSize(int(std::ceil(bb.width() - 1e-9)), int(std::ceil(bb.height() - 1e-9))));
+        QVERIFY(im.width() < 140 && im.height() < 130);
+        d->find(a)->rect = QRectF(30, 20, 60, 40);   // rotated and resized
+        d->commit(QStringLiteral("rotate+resize"));
+        d->selectOnly(a);
+        bb = d->find(a)->xform.mapRect(QRectF(30, 20, 60, 40));
+        im = copied();
+        QCOMPARE(im.size(), QSize(int(std::ceil(bb.width() - 1e-9)), int(std::ceil(bb.height() - 1e-9))));
+        d->find(a)->xform = QTransform(1, 0, 0.5, 1, 0, 0);   // skew
+        d->commit(QStringLiteral("skew"));
+        d->selectOnly(a);
+        bb = d->find(a)->xform.mapRect(QRectF(30, 20, 60, 40));
+        im = copied();
+        QCOMPARE(im.size(), QSize(int(std::ceil(bb.width() - 1e-9)), int(std::ceil(bb.height() - 1e-9))));
+        d->find(a)->xform = QTransform();
+        d->commit(QStringLiteral("clear"));
+
+        // several objects: a resized bitmap plus a vector rectangle
+        d->find(a)->rect = QRectF(30, 20, 40, 24);
+        VObject r;
+        r.id = d->newId();
+        r.type = ObjType::Rect;
+        r.rect = QRectF(100, 60, 50, 30);
+        r.fillOn = true;
+        r.fill = Qt::blue;
+        r.strokeOn = false;
+        d->objects(d->drawingLayer()).append(r);
+        d->commit(QStringLiteral("rect"));
+        d->selectOnly(r.id);
+        im = copied();
+        QCOMPARE(im.size(), QSize(50, 30));   // a vector object alone
+        QVERIFY(tight(im));
+        d->selectOnly(a);
+        d->selection.insert(r.id);
+        im = copied();
+        QCOMPARE(im.size(), QSize(120, 70));   // union of (30,20,40,24) and (100,60,50,30)
+        QVERIFY(tight(im));
+    }
+
     void pixelCopyPaste() {
         DocumentView *v = w->addDocument(Document::createNew(100, 100, Qt::white));
         QCoreApplication::processEvents();

@@ -30,6 +30,7 @@
 #include "io/Batch.h"
 #include <QGuiApplication>
 #include <cstring>
+#include "ui/StartupTrace.h"
 #ifdef _WIN32
 #  ifndef NOMINMAX
 #    define NOMINMAX
@@ -93,6 +94,7 @@ static int runBatchCli(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    startuptrace::begin();
     for (int i = 1; i < argc; ++i)
         if (std::strcmp(argv[i], "--batch") == 0 || std::strncmp(argv[i], "--batch=", 8) == 0) return runBatchCli(argc, argv);
 #ifdef _WIN32
@@ -101,14 +103,18 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
 #endif
     QApplication app(argc, argv);
+    startuptrace::mark("QApplication constructed");
     QApplication::setApplicationName(brand::name());
     QApplication::setOrganizationName(brand::org());
     QApplication::setApplicationVersion(QStringLiteral(LW_VERSION));
     QApplication::setDesktopFileName(brand::desktopId());
     // Multi-size brand icon for Alt-Tab / taskbar / every window (before any widget is shown).
     QApplication::setWindowIcon(icons::appIconIcon());
+    startuptrace::mark("window icon");
     codec::heifInitPlugins();   // HEIC: libheif plugins (bundled ones first in the AppImage / tarball)
+    startuptrace::mark("heif init");
     theme::apply(app);
+    startuptrace::mark("theme::apply");
 #ifdef _WIN32
     // After theme::apply: setting the app style / style sheet re-reads the Windows theme fonts.
     // The Linux builds get Noto Sans 9 pt from fontconfig; ship the same face (regular + bold,
@@ -125,6 +131,7 @@ int main(int argc, char **argv) {
     appState().loadPrefs();
     appState().loadToolOptions();
     if (appState().prefs.carryToolSettings) appState().loadCarriedEnvironment();
+    startuptrace::mark("prefs loaded");
 
     QCommandLineParser cli;
     cli.setApplicationDescription(brand::name() + QStringLiteral(" - a Fireworks MX 2004 style image editor for Linux"));
@@ -179,7 +186,9 @@ int main(int argc, char **argv) {
         appState().setPrefs(p);
     }
 
+    startuptrace::mark("before MainWindow");
     MainWindow w;
+    startuptrace::mark("MainWindow constructed");
     // 1400 x 900, or less on a smaller screen (e.g. 1366 x 768): the canvas gives up the height
     QSize sz(1400, 900);
     if (const QScreen *scr = QGuiApplication::primaryScreen()) sz = sz.boundedTo(scr->availableSize() - QSize(0, 40));
@@ -238,6 +247,12 @@ int main(int argc, char **argv) {
             appState().setStroke(c);
     }
     w.show();
+    startuptrace::mark("w.show() returned");
+    if (startuptrace::enabled())
+        QTimer::singleShot(0, &w, [] {
+            startuptrace::mark("first idle after show");
+            if (startuptrace::quitAfterIdle()) QCoreApplication::quit();
+        });
     if (cli.isSet(zoomOpt) && w.currentView()) {
         QString z = cli.value(zoomOpt);
         if (z.endsWith(QLatin1Char('%'))) z.chop(1);

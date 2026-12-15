@@ -603,7 +603,9 @@ QRectF VObject::visualBounds() const {
 
 QRectF VObject::artworkBounds() const {
     // Like visualBounds, but without the blanket antialias pad. A plain bitmap
-    // (no stroke, effects, transform or feather) is exactly image.size().
+    // (no stroke, effects, transform or feather) is exactly its box: the image's
+    // own size while it is unscaled, the resized rect once it has been scaled
+    // (the pixels are stretched to rect, so image.size() would pad or crop).
     if (type == ObjType::Group) {
         QRectF b;
         for (const VObject &c : children) if (!c.isWeb()) {
@@ -616,8 +618,10 @@ QRectF VObject::artworkBounds() const {
         return m > 0 ? b.adjusted(-m, -m, m, m) : b;
     }
     if (type == ObjType::Bitmap && !hasXform() && effects.isEmpty() && !strokeOn && feather <= 0) {
-        const QSize sz = image.isNull() ? bounds().size().toSize() : image.size();
-        return QRectF(bounds().topLeft(), QSizeF(sz));
+        const QRectF r = bounds();
+        if (image.isNull() || (qAbs(r.width() - image.width()) < 0.01 && qAbs(r.height() - image.height()) < 0.01))
+            return QRectF(r.topLeft(), QSizeF(image.isNull() ? r.size().toSize() : image.size()));
+        return r;
     }
     if (hasXform()) {
         VObject c = untransformed();

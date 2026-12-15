@@ -2404,72 +2404,88 @@ void PropertyInspector::editProcedural(int which) {
 }
 
 int PropertyInspector::contentHeight() {
+    // Height the Property Inspector needs so every row of every page is in view.
+    //
+    // This used to build a scratch document with one object of every kind and
+    // re-configure the object page for each of them (about 25 refreshObject()
+    // calls per measurement, twice at startup). The same height comes from the
+    // pages as they are:
+    //  - before the inspector is first shown, no selection has configured the
+    //    object page yet, so all of its rows are still visible and it reports
+    //    the height of all of them together. That is the value the first layout
+    //    of the bottom dock uses, and it is what sets the dock's default height;
+    //  - once shown, the caches are current and the tallest object page is the
+    //    one with the gradient "Edit..." button (2 px taller than the others),
+    //    so the fill options and that button are shown for one measurement.
+    // Nothing is rebuilt and the visible page is not changed.
     m_measuring = true;
-    QPointer<Document> keep = m_doc;
     const int keepIdx = m_stack->currentIndex();
+    QSizePolicy keepPol[3];
+    for (int i = 0; i < m_stack->count() && i < 3; ++i) keepPol[i] = m_stack->widget(i)->sizePolicy();
     m_stack->ensurePolished();
-    int h = 0;
-    auto measure = [&] {
-        QWidget *pg = m_stack->currentWidget();
+    auto refreshCaches = [](QWidget *pg) {
+        for (QWidget *cw : pg->findChildren<QWidget *>()) cw->updateGeometry();
+        for (QLayout *ly : pg->findChildren<QLayout *>()) ly->invalidate();
+        if (pg->layout()) { pg->layout()->invalidate(); pg->layout()->activate(); }
+    };
+    auto hintOf = [](QWidget *pg) {
         pg->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
         if (pg->layout()) { pg->layout()->invalidate(); pg->layout()->activate(); }
-        h = qMax(h, pg->sizeHint().height());
+        return pg->sizeHint().height();
     };
-    // a scratch document with one of each kind of object
-    std::unique_ptr<Document> scratch(Document::createNew(400, 300, Qt::white));
-    QVector<QVector<quint64>> sels;
-    auto add = [&](VObject o, int layer = 0) {
-        o.id = scratch->newId();
-        if (o.rect.isNull()) o.rect = QRectF(10, 10, 120, 80);
-        scratch->addObject(o, layer, false);
-        sels.append(QVector<quint64>{o.id});
-        return o.id;
-    };
-    { VObject o; o.type = ObjType::Bitmap; o.image = QImage(20, 20, QImage::Format_ARGB32_Premultiplied); o.image.fill(Qt::red); add(o); }
-    for (ObjType t : {ObjType::Rect, ObjType::Ellipse, ObjType::Line, ObjType::Path}) {
-        VObject o; o.type = t; o.strokeOn = true;
-        if (t == ObjType::Path) { o.points = {{10, 10}, {100, 20}, {60, 90}}; o.closed = true; }
-        add(o);
+    // Before the object page has been configured for a selection, every row of
+    // it is still visible (the scratch measurement configured it). Once the
+    // inspector is on screen, measure the object page as a gradient rectangle
+    // shows it, which is the tallest configuration, then put the rows back.
+    QList<QPair<QWidget *, bool>> savedVis;
+    const bool configureRows = m_shown;
+    if (configureRows) {
+        auto setRow = [&](QWidget *w, bool on) {
+            if (!w) return;
+            savedVis.append({w, w->isHidden()});
+            w->setVisible(on);
+        };
+        setRow(m_artBox, true);
+        setRow(m_webBox, false);
+        setRow(m_bmpScaleRow, false);
+        setRow(m_fillRow, true);
+        setRow(m_strokeRow, true);
+        setRow(m_textRow, false);
+        setRow(m_textRow2, false);
+        setRow(m_textRow3, false);
+        setRow(m_textPathRow, false);
+        setRow(m_instRow, false);
+        setRow(m_maskRow, false);
+        setRow(m_shapeRow, false);
+        setRow(m_fillOptBox, true);
+        refreshCaches(m_stack->widget(1));
     }
-    for (FillKind k : {FillKind::Linear, FillKind::Pattern}) {
-        VObject o; o.type = ObjType::Rect; o.fillOn = true;
-        fills::setFillKind(o, k);
-        if (k == FillKind::Pattern) o.pattern = fills::patternNames().value(0);
-        add(o);
+    int h = hintOf(m_stack->widget(0));
+    QWidget *obj = m_stack->widget(1);
+    h = qMax(h, hintOf(obj));
+    // the tallest object page: fill options and the gradient Edit button shown
+    {
+        const bool foH = m_fillOptBox->isHidden(), geH = m_gradEdit->isHidden();
+        m_fillOptBox->show();
+        m_gradEdit->show();
+        const bool patH = m_pattern->isHidden();
+        m_pattern->hide();
+        refreshCaches(obj);
+        h = qMax(h, obj->sizeHint().height());
+        m_pattern->setVisible(!patH);
+        m_gradEdit->setVisible(!geH);
+        m_fillOptBox->setVisible(!foH);
+        refreshCaches(obj);
     }
-    { VObject o; o.type = ObjType::Text; o.text = QStringLiteral("Aa"); add(o); }
-    const quint64 a = sels.value(1).value(0), b = sels.value(2).value(0);
-    { VObject g; g.type = ObjType::Group; for (quint64 id : {a, b}) if (VObject *x = scratch->find(id)) { VObject c = *x; c.id = scratch->newId(); g.children << c; } add(g); }
-    for (const QString &k : autoshape::kinds()) { VObject o; o.type = ObjType::AutoShape; o.rect = QRectF(10, 10, 120, 80); autoshape::init(o, k); add(o); }
-    const int wl = scratch->ensureWebLayer();
-    { VObject o; o.type = ObjType::Slice; add(o, wl); }
-    { VObject o; o.type = ObjType::Slice; o.webShape = WebShape::Polygon; o.points = {{10, 10}, {100, 20}, {60, 90}}; add(o, wl); }
-    for (WebShape ws : {WebShape::Rect, WebShape::Circle, WebShape::Polygon}) {
-        VObject o; o.type = ObjType::Hotspot; o.webShape = ws;
-        if (ws == WebShape::Polygon) o.points = {{10, 10}, {100, 20}, {60, 90}};
-        add(o, wl);
-    }
-    sels.append(QVector<quint64>{a, b});   // several objects
-    m_doc = scratch.get();
-    m_stack->setCurrentIndex(0);
-    measure();
-    for (const auto &ids : sels) {
-        scratch->selection.clear();
-        for (quint64 id : ids) scratch->selection.insert(id);
-        m_stack->setCurrentIndex(1);
-        refreshObject();
-        measure();
-    }
+    for (auto it = savedVis.crbegin(); it != savedVis.crend(); ++it) it->first->setVisible(!it->second);
+    if (configureRows) refreshCaches(m_stack->widget(1));
     // the current tool's options
     m_stack->setCurrentIndex(2);
     refreshTool();
-    measure();
-    m_doc = keep;
+    h = qMax(h, hintOf(m_stack->widget(2)));
     m_stack->setCurrentIndex(keepIdx);
+    for (int i = 0; i < m_stack->count() && i < 3; ++i) m_stack->widget(i)->setSizePolicy(keepPol[i]);
     m_measuring = false;
-    if (m_doc) refresh();
-    else if (keepIdx >= 0) for (int i = 0; i < m_stack->count(); ++i)
-        m_stack->widget(i)->setSizePolicy(i == keepIdx ? QSizePolicy::Preferred : QSizePolicy::Ignored, i == keepIdx ? QSizePolicy::Preferred : QSizePolicy::Ignored);
     return h;
 }
 
@@ -2520,6 +2536,11 @@ void PropertyInspector::widenVisibleCombos(bool force) {
     m_comboFitPage = page;
     m_comboFitAvail = avail;
     m_comboFitFont = font();
+}
+
+void PropertyInspector::showEvent(QShowEvent *e) {
+    m_shown = true;
+    QWidget::showEvent(e);
 }
 
 void PropertyInspector::resizeEvent(QResizeEvent *e) {

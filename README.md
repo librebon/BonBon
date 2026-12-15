@@ -1,4 +1,5 @@
 # Bonbon
+
 **Bonbon** is a native image editor for web graphics — a Macromedia Fireworks MX 2004
 clone with a light confectionery flavour. It keeps the Macromedia-era tools, panels and
 shortcuts, and adds modern formats: WebP, AVIF, JPEG XL, HEIC, APNG, animated

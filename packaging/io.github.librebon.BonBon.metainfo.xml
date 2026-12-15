@@ -31,11 +31,17 @@
   </description>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.39/data/screenshots/01-main.png</image>
+      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.40/data/screenshots/01-main.png</image>
       <caption>Editing a bitmap document</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.40" date="2026-12-15">
+      <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.40</url>
+      <description>
+        <p>Copying a resized bitmap no longer adds a transparent area the size of the original image. An endless layout loop that kept a full CPU core busy while the window was idle is fixed. Startup is faster because the Properties panel no longer builds a hidden test document to size itself.</p>
+      </description>
+    </release>
     <release version="0.3.39" date="2026-12-08">
       <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.39</url>
       <description>

@@ -1,5 +1,6 @@
 #include <QMap>
 #include "MainWindow.h"
+#include "StartupTrace.h"
 #include "Brand.h"
 #include <QKeySequenceEdit>
 #include <QKeyEvent>
@@ -168,8 +169,11 @@ MainWindow::MainWindow() {
     m_tabs->setVisible(false);
     connect(m_tabs, &QTabWidget::tabCloseRequested, this, &MainWindow::closeTab);
 
+    startuptrace::mark("  MainWindow: central widget");
     buildDocks();
+    startuptrace::mark("  MainWindow: buildDocks");
     buildMenus();
+    startuptrace::mark("  MainWindow: buildMenus");
     {
         shortcuts::Manager &sm = shortcuts::Manager::get();
         sm.captureDefaults(this);
@@ -207,6 +211,7 @@ MainWindow::MainWindow() {
         sm.setCatalog(cat);
         QSettings st; sm.load(st); sm.apply(this);
     }
+    startuptrace::mark("  MainWindow: shortcuts");
 
     m_statusPos = new QLabel;
     m_statusZoom = new ZoomField;
@@ -252,9 +257,11 @@ MainWindow::MainWindow() {
                 dv->scheduleRefresh();
             }
     });
+    startuptrace::mark("  MainWindow: recent + connections");
     resize(1400, 900);
     syncWebFeatureUi();
     currentChanged();
+    startuptrace::mark("  MainWindow: done");
 }
 
 MainWindow::~MainWindow() {
