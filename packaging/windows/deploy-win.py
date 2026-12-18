@@ -103,6 +103,14 @@ def main():
         for f in sorted(os.listdir(sd)):
             if f.endswith(".dll") and not f.endswith("d.dll.debug") and (keep is None or f in keep):
                 shutil.copy2(os.path.join(sd, f), os.path.join(stage, sub, f))
+    # Qt TLS backends (Help > Check for Updates uses HTTPS): Schannel (Windows' own TLS) and
+    # OpenSSL as fallback. Their DLL imports join the closure below.
+    tls = os.path.join(plug, "tls")
+    if os.path.isdir(tls):
+        os.makedirs(os.path.join(stage, "tls"), exist_ok=True)
+        for f in ("qschannelbackend.dll", "qopensslbackend.dll", "qcertonlybackend.dll"):
+            if os.path.exists(os.path.join(tls, f)):
+                shutil.copy2(os.path.join(tls, f), os.path.join(stage, "tls", f))
     # DLL closure: GCC runtime + third-party from the sysroot (newest libstdc++), Qt from Qt's bin
     search = [os.path.join(a.sysroot, "bin"), os.path.join(a.qt, "bin")]
     bundled = {f.lower() for f in os.listdir(stage)}

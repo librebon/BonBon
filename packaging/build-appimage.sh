@@ -45,6 +45,14 @@ fi
 export EXTRA_PLATFORM_PLUGINS="$PLATFORMS"
 export LDAI_OUTPUT="dist/$APPIMAGE_PREFIX-$VERSION-x86_64.AppImage"
 "$TOOLS/linuxdeploy-x86_64.AppImage" --appdir "$TOOLS/AppDir" --plugin qt $EXTRA_ARGS --output appimage
+# Qt TLS backend (Help > Check for Updates uses HTTPS). linuxdeploy-plugin-qt does not deploy
+# plugins/tls, so copy it and its OpenSSL dependency ourselves.
+TLS="$PLUGINS/tls/libqopensslbackend.so"
+if [ -e "$TLS" ]; then
+    mkdir -p "$TOOLS/AppDir/usr/plugins/tls"
+    cp "$TLS" "$TOOLS/AppDir/usr/plugins/tls/"
+    "$TOOLS/linuxdeploy-x86_64.AppImage" --appdir "$TOOLS/AppDir" --deploy-deps-only="$TOOLS/AppDir/usr/plugins/tls/libqopensslbackend.so" >/dev/null
+fi
 for f in "$TOOLS"/AppDir/usr/lib/libheif/plugins/*.so; do [ -e "$f" ] && patchelf --set-rpath '$ORIGIN/../..' "$f"; done
 for f in "$TOOLS"/AppDir/usr/lib/"$LIBDIR"/*.so; do [ -e "$f" ] && patchelf --set-rpath '$ORIGIN/..' "$f"; done
 "$TOOLS/linuxdeploy-x86_64.AppImage" --appdir "$TOOLS/AppDir" --output appimage

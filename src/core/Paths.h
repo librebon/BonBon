@@ -50,6 +50,24 @@ void refine(VObject &o, double maxLen);      // splits straight segments longer 
 bool push(VObject &o, const QPointF &c, double radius);
 bool pull(VObject &o, const QPointF &c, const QPointF &delta, double radius, double strength);
 
+// Node editing (Subselection / Pen, Modify > Alter Path)
+// removes the anchors; contours left with fewer than 2 points go. False when nothing is left (the
+// caller deletes the object). Neighbouring handles are kept, as in Fireworks.
+bool deletePoints(VObject &o, const QVector<int> &idx);
+bool isSmoothPoint(const VObject &o, int i);              // either handle leaves the anchor
+// corner: retracts both handles; smooth: handles along the neighbours' direction, a third of each
+// segment long. Returns true when the node changed.
+bool setPointSmooth(VObject &o, int i, bool smooth);
+// adds an anchor on the outline nearest p (within tol px, the curve kept); returns its index or -1
+int insertPointNear(VObject &o, const QPointF &p, double tol);
+// drops the closing segment(s); with a closed single-contour path and at >= 0 the path opens at
+// that anchor (it becomes both ends)
+bool openPath(VObject &o, int at = -1);
+bool closePath(VObject &o);                              // ends within 0.5 px merge into one node
+// two open single-contour paths (or lines) -> one open path joined at their nearest ends
+// (coincident ends merge); dst keeps its attributes. False if either is not a simple open path.
+bool joinOpenPaths(VObject &dst, const VObject &src);
+
 QPolygonF simplifyPolyline(const QPolygonF &pts, double tol, bool closed);
 
 // Path Scrubber (v0.3.1): per-anchor pressure data (VObject::ptSize / ptOpacity)

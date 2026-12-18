@@ -42,6 +42,20 @@ KeyboardPrefsPage::KeyboardPrefsPage(MainWindow *mw, QWidget *parent) : QWidget(
     top->addWidget(m_dup); top->addWidget(m_ren); top->addWidget(m_del);
     v->addLayout(top);
 
+    auto *filterRow = new QHBoxLayout;
+    filterRow->addWidget(new QLabel(QStringLiteral("Show:")));
+    m_filter = new QComboBox;
+    m_filter->setObjectName(QStringLiteral("prefShortcutFilter"));
+    m_filter->addItems({QStringLiteral("All"), QStringLiteral("Assigned"), QStringLiteral("Unassigned"), QStringLiteral("Conflicts")});
+    m_filter->setToolTip(QStringLiteral("Show all commands, only assigned or unassigned ones, or only commands whose shortcut conflicts with another command"));
+    filterRow->addWidget(m_filter);
+    m_search = new QLineEdit;
+    m_search->setObjectName(QStringLiteral("prefShortcutSearch"));
+    m_search->setPlaceholderText(QStringLiteral("Search commands or shortcuts"));
+    m_search->setClearButtonEnabled(true);
+    filterRow->addWidget(m_search, 1);
+    v->addLayout(filterRow);
+
     auto *split = new QSplitter;
     split->setObjectName(QStringLiteral("prefShortcutSplitter"));
     split->setHandleWidth(8);
@@ -92,6 +106,11 @@ KeyboardPrefsPage::KeyboardPrefsPage(MainWindow *mw, QWidget *parent) : QWidget(
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
     v->addWidget(split, 1);
+    m_summary = new QLabel;
+    m_summary->setObjectName(QStringLiteral("prefShortcutSummary"));
+    v->addWidget(m_summary);
+    connect(m_search, &QLineEdit::textChanged, this, [this](const QString &) { applyTreeFilter(); });
+    connect(m_filter, &QComboBox::currentIndexChanged, this, [this](int) { applyTreeFilter(); });
 
     refillSets();
     refillTree();
@@ -185,12 +204,16 @@ void KeyboardPrefsPage::refillTree() {
     auto *miscRoot = new QTreeWidgetItem(m_tree, {QStringLiteral("Miscellaneous")});
     QHash<QString, QTreeWidgetItem *> menuNodes{{QString(), menuRoot}};
     QTreeWidgetItem *restore = nullptr;
+    const QHash<QString, QStringList> clashes = m.conflictMap();
+    const QColor conflictColor = shortcuts::conflictColor();
     QSet<QString> toolLabels;
     for (const shortcuts::ActionInfo &a : m.catalog()) {
+        if (!shortcuts::isConfigurableAction(a.id)) continue;
         if (isWebFeatureAction(a.id) && !webFeaturesEnabled()) continue;
         if (a.category == QLatin1String("tools")) toolLabels.insert(a.label);
     }
     for (const shortcuts::ActionInfo &a : m.catalog()) {
+        if (!shortcuts::isConfigurableAction(a.id)) continue;
         if (isWebFeatureAction(a.id) && !webFeaturesEnabled()) continue;
         QTreeWidgetItem *parent = miscRoot;
         if (a.category == QLatin1String("tools")) parent = toolsRoot;
@@ -220,7 +243,25 @@ void KeyboardPrefsPage::refillTree() {
             label = QString(a.menuPath).replace(QLatin1Char('/'), QStringLiteral(" › "));
         auto *it = new QTreeWidgetItem(parent, {label, parts.join(QStringLiteral(", "))});
         it->setData(0, Qt::UserRole, a.id);
-        if (a.category == QLatin1String("menu") && !a.menuPath.isEmpty())
+        const QStringList clash = clashes.value(a.id);
+        if (!clash.isEmpty()) {
+            QStringList names;
+            for (const QString &c : clash) {
+                QString n = c;
+                for (const shortcuts::ActionInfo &o : m.catalog()) if (o.id == c) { n = o.label; break; }
+                names << n;
+            }
+            it->setText(1, parts.join(QStringLiteral(", ")) + QStringLiteral("  \u26a0"));
+            const QString tip = QStringLiteral("Conflict: %1 is also used by %2").arg(parts.join(QStringLiteral(", ")), names.join(QStringLiteral(", ")));
+            it->setToolTip(0, tip);
+            it->setToolTip(1, tip);
+            it->setForeground(0, conflictColor);
+            it->setForeground(1, conflictColor);
+        } else if (parts.isEmpty()) {
+            it->setText(1, QStringLiteral("\u2014"));
+            it->setForeground(1, QColor(0x88, 0x88, 0x88));
+        }
+        if (a.category == QLatin1String("menu") && !a.menuPath.isEmpty() && clash.isEmpty())
             it->setToolTip(0, a.menuPath);
         if (!keep.isEmpty() && a.id == keep) restore = it;
     }
@@ -238,6 +279,7 @@ void KeyboardPrefsPage::refillTree() {
     if (m_expandTouched) restoreExpandedPaths();
     else applyDefaultTreeExpansion();
     m_tree->blockSignals(false);
+    applyTreeFilter();
     if (restore) {
         // Ensure ancestors of the kept selection are expanded so it stays visible.
         for (QTreeWidgetItem *p = restore->parent(); p; p = p->parent())
@@ -440,4 +482,51 @@ void KeyboardPrefsPage::moveShortcutDown() {
     const int row = m_list->currentRow();
     if (row < 0 || row >= m_list->count() - 1) return;
     reorderShortcut(row, row + 1);
+}
+
+void KeyboardPrefsPage::applyTreeFilter() {
+    if (!m_tree || !m_filter) return;
+    auto &m = shortcuts::Manager::get();
+    const QHash<QString, QStringList> clashes = m.conflictMap();
+    const QString needle = m_search ? m_search->text().trimmed() : QString();
+    const int mode = m_filter->currentIndex();   // 0 all, 1 assigned, 2 unassigned, 3 conflicts
+    const bool filtering = mode != 0 || !needle.isEmpty();
+    int total = 0, assigned = 0, unassigned = 0, conflicts = 0;
+    // returns true when the item or any descendant stays visible
+    std::function<bool(QTreeWidgetItem *)> visit = [&](QTreeWidgetItem *it) {
+        const QString id = it->data(0, Qt::UserRole).toString();
+        bool anyChild = false;
+        for (int i = 0; i < it->childCount(); ++i) anyChild |= visit(it->child(i));
+        if (id.isEmpty()) {
+            const bool visible = !filtering || anyChild;
+            it->setHidden(!visible);
+            if (filtering && anyChild) it->setExpanded(true);
+            return visible;
+        }
+        bool has = false;
+        for (const QKeySequence &k : m.sequences(id)) if (!k.isEmpty()) { has = true; break; }
+        const bool clash = clashes.contains(id);
+        ++total;
+        if (has) ++assigned; else ++unassigned;
+        if (clash) ++conflicts;
+        bool visible = true;
+        if (mode == 1 && !has) visible = false;
+        if (mode == 2 && has) visible = false;
+        if (mode == 3 && !clash) visible = false;
+        if (visible && !needle.isEmpty()
+            && !it->text(0).contains(needle, Qt::CaseInsensitive) && !it->text(1).contains(needle, Qt::CaseInsensitive)
+            && !id.contains(needle, Qt::CaseInsensitive))
+            visible = false;
+        it->setHidden(!visible);
+        return visible;
+    };
+    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) visit(m_tree->topLevelItem(i));
+    if (!filtering) {
+        // back to the normal view: restore the usual expansion if the user has not customised it
+        if (!m_expandTouched) applyDefaultTreeExpansion();
+    }
+    if (m_summary)
+        m_summary->setText(QStringLiteral("%1 commands: %2 assigned, %3 unassigned, %4 with conflicts%5")
+                               .arg(total).arg(assigned).arg(unassigned).arg(conflicts)
+                               .arg(conflicts ? QStringLiteral(" (marked \u26a0)") : QString()));
 }

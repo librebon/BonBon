@@ -1,5 +1,10 @@
 #include <QMap>
 #include "MainWindow.h"
+#include "UpdateCheck.h"
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QDesktopServices>
 #include "StartupTrace.h"
 #include "Brand.h"
 #include <QKeySequenceEdit>
@@ -75,6 +80,7 @@
 #include <QtMath>
 #include <QCloseEvent>
 #include <QDockWidget>
+#include "PanelDocking.h"
 #include <QFileDialog>
 #include "FileDialogs.h"
 #include <QFileInfo>
@@ -140,7 +146,9 @@ MainWindow::MainWindow() {
         }
         m_sliderMergeDoc = nullptr;
     });
-    setDockNestingEnabled(false);
+    // Nested docks: a panel group can sit beside the Panels dock as its own column (feedback
+    // 2.3). The default layout has one dock per area, so it is the same as before.
+    setDockNestingEnabled(true);
     setCorner(Qt::BottomLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::BottomRightCorner, Qt::RightDockWidgetArea);
 
@@ -258,6 +266,11 @@ MainWindow::MainWindow() {
             }
     });
     startuptrace::mark("  MainWindow: recent + connections");
+    {
+        // floating / docked panel windows and dock areas from the last session (needs every dock)
+        QSettings dockState;
+        m_docking->restoreWindowState(dockState);
+    }
     resize(1400, 900);
     syncWebFeatureUi();
     currentChanged();
@@ -268,7 +281,7 @@ MainWindow::~MainWindow() {
     QSettings st;
     st.setValue(QStringLiteral("lastDir"), m_lastDir);
     st.setValue(QStringLiteral("recentFiles"), m_recent);
-    if (m_panelStack) m_panelStack->saveLayout(st);
+    if (m_docking) m_docking->saveHeights(st);
 }
 
 void MainWindow::addRecent(const QString &path) {
@@ -312,6 +325,13 @@ void MainWindow::refreshToolShortcutLabels() {
         }
     }
     if (m_toolsPanel) m_toolsPanel->refreshShortcutLabels();
+    shortcuts::refreshShortcutTooltips(this);
+    for (QAction *a : findChildren<QAction *>()) {
+        if (!a->property("lwToolbarTip").toBool()) continue;
+        QString base = a->text();
+        base.remove(QLatin1Char('&'));
+        a->setToolTip(shortcuts::tooltipWithShortcut(base, a->objectName()));
+    }
 }
 
 
@@ -390,11 +410,66 @@ QAction *MainWindow::act(const QString &id, const QString &text, const QKeySeque
     return a;
 }
 
+// Help > Check for Updates: ask GitHub which release is the newest. GitHub answers the
+// /releases/latest page with a 302 to /releases/tag/<tag>; we read that Location header and do
+// not follow it, so no page body is downloaded and the API rate limit is not involved.
+void MainWindow::checkForUpdates() {
+    if (m_updateCheckRunning) return; // one check at a time
+    QAction *action = m_actions.value(QStringLiteral("help.check_updates"));
+    m_updateCheckRunning = true;
+    if (action) action->setEnabled(false);
+    if (!m_net) {
+        m_net = new QNetworkAccessManager(this);
+        m_net->setRedirectPolicy(QNetworkRequest::ManualRedirectPolicy);
+    }
+    const QUrl url = updates::latestReleaseUrl();
+    QNetworkRequest req(url);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    req.setTransferTimeout(10000);
+    req.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("%1/%2").arg(QCoreApplication::applicationName(), QCoreApplication::applicationVersion()));
+    QNetworkReply *reply = m_net->head(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, action, url] {
+        reply->deleteLater();
+        m_updateCheckRunning = false;
+        if (action) action->setEnabled(true);
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString title = QStringLiteral("Check for Updates");
+        const auto fail = [&](const QString &detail) {
+            QMessageBox::warning(this, title, detail.isEmpty() ? QStringLiteral("Could not contact GitHub repository.")
+                                                               : QStringLiteral("Could not contact GitHub repository.\n\n%1").arg(detail));
+        };
+        if (reply->error() != QNetworkReply::NoError && !(status >= 300 && status < 400)) {
+            fail(reply->errorString());
+            return;
+        }
+        if (status < 300 || status >= 400) {
+            fail(status ? QStringLiteral("Unexpected response from GitHub (HTTP %1).").arg(status) : QString());
+            return;
+        }
+        const updates::LatestRelease latest = updates::parseLatestRedirect(url, QString::fromUtf8(reply->rawHeader("Location")));
+        if (!latest.valid) {
+            fail(QStringLiteral("No published release was found."));
+            return;
+        }
+        const QString currentText = QCoreApplication::applicationVersion();
+        const QVersionNumber current = QVersionNumber::fromString(currentText);
+        if (updates::isNewer(latest.version, current)) {
+            if (!QDesktopServices::openUrl(latest.page))
+                QMessageBox::information(this, title, QStringLiteral("Version %1 is available:\n%2").arg(latest.version.toString(), latest.page.toString()));
+        } else {
+            QMessageBox::information(this, title, QStringLiteral("You are on the latest version (%1).").arg(currentText));
+        }
+    });
+}
+
 void MainWindow::buildDocks() {
     // Tools (left)
     auto *toolsDock = new QDockWidget(QStringLiteral("Tools"), this);
     toolsDock->setObjectName(QStringLiteral("ToolsDock"));
     toolsDock->setFeatures(QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable | QDockWidget::DockWidgetClosable);
+    // Only offer drop targets that make a usable layout: the Tools column is a fixed-width
+    // vertical strip, so it docks at the sides (top/bottom squeezed it into a 76 px stub).
+    toolsDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
     m_toolsPanel = new ToolsPanel;
     auto *toolsScroll = new QScrollArea;
     toolsScroll->setWidget(m_toolsPanel);
@@ -414,6 +489,9 @@ void MainWindow::buildDocks() {
     piDock->setObjectName(QStringLiteral("PropertiesDock"));
     m_pi = new PropertyInspector;
     piDock->setWidget(m_pi);
+    // The Property Inspector is a wide horizontal strip: docked at a side its minimum width
+    // forced the whole dock area wide and crushed the canvas.
+    piDock->setAllowedAreas(Qt::TopDockWidgetArea | Qt::BottomDockWidgetArea);
     addDockWidget(Qt::BottomDockWidgetArea, piDock);
     connect(m_pi, &PropertyInspector::canvasSizeRequested, this, &MainWindow::canvasSize);
     connect(m_pi, &PropertyInspector::imageSizeRequested, this, &MainWindow::imageSize);
@@ -463,7 +541,14 @@ void MainWindow::buildDocks() {
     scroll->setWidget(m_panelStack);
     scroll->setMinimumWidth(270);
     panelsDock->setWidget(scroll);
+    panelsDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
     addDockWidget(Qt::RightDockWidgetArea, panelsDock);
+    // panel drag / float / redock (feedback 2.3), and the saved arrangement
+    m_docking = new PanelDockManager(this, m_panelStack, panelsDock);
+    {
+        QSettings st;
+        m_docking->restoreLayout(st);
+    }
     connect(m_optimize, &OptimizePanel::optionsChanged, this, [this] {
         if (auto *dv = currentView()) dv->scheduleRefresh();
     });
@@ -483,6 +568,7 @@ void MainWindow::buildDocks() {
     findScroll->setWidgetResizable(true);
     findScroll->setFrameShape(QFrame::NoFrame);
     findDock->setWidget(findScroll);
+    findDock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
     addDockWidget(Qt::RightDockWidgetArea, findDock);
     findDock->hide();
 }
@@ -627,6 +713,9 @@ void MainWindow::buildMenus() {
             return;
         }
         if (d->selection.isEmpty()) return;
+        // Subselection with anchors selected: only those anchors go (Fireworks)
+        if (appState().tool() == Tool::Subselect)
+            if (DocumentView *v = currentView(); v && v->doc() == d && v->canvas()->deleteSelectedNodes()) return;
         d->deleteSelection();
         d->commit(QStringLiteral("Clear"));
     })));
@@ -655,12 +744,13 @@ void MainWindow::buildMenus() {
     m_actions[QStringLiteral("view.zoomin")]->setShortcuts({QKeySequence(QStringLiteral("Ctrl+=")), QKeySequence(QStringLiteral("Ctrl++"))});
     m->addAction(act(QStringLiteral("view.zoomout"), QStringLiteral("Zoom &Out"), QKeySequence(QStringLiteral("Ctrl+-")), [this] { if (auto *v = currentView()) v->zoomOut(); }));
     QMenu *mag = m->addMenu(QStringLiteral("&Magnification"));
-    for (int pct : {25, 50, 100, 200, 400, 800, 1600, 3200}) {
+    for (int pct : {6, 12, 25, 50, 100, 200, 400, 800, 1600, 3200, 6400}) {   // Fireworks' magnification steps
         mag->addAction(act(QStringLiteral("view.zoom%1").arg(pct), QStringLiteral("%1%").arg(pct), {}, [this, pct] { if (auto *v = currentView()) v->setZoom(pct / 100.0); }));
     }
     m->addAction(act(QStringLiteral("view.fit"), QStringLiteral("&Fit All"), QKeySequence(QStringLiteral("Ctrl+0")), [this] { if (auto *v = currentView()) v->fit(); }));
     m->addAction(act(QStringLiteral("view.fitsel"), QStringLiteral("Fit &Selection"), QKeySequence(QStringLiteral("Ctrl+Alt+0")), [this] { if (auto *v = currentView()) v->fitSelection(); }));
     m->addAction(act(QStringLiteral("view.actual"), QStringLiteral("&Actual Size"), QKeySequence(QStringLiteral("Ctrl+1")), [this] { if (auto *v = currentView()) v->actualSize(); }));
+    m->addAction(act(QStringLiteral("view.centersel"), QStringLiteral("&Center Selection"), {}, [this] { if (auto *v = currentView()) v->centerSelection(); }));
     m->addSeparator();
     m_viewModes = new QActionGroup(this);
     const char *modes[] = {"&Original", "&Preview", "&2-Up", "&4-Up"};
@@ -730,6 +820,49 @@ void MainWindow::buildMenus() {
     gdm->addAction(act(QStringLiteral("view.guidesedit"), QStringLiteral("&Edit Guides..."), {}, [this] {
         if (Document *d = currentDoc()) { EditGuidesDialog dlg(d, this); dlg.exec(); }
     }));
+    gdm->addSeparator();
+    gdm->addAction(act(QStringLiteral("view.guidenew"), QStringLiteral("&New Guide..."), {}, [this] { newGuideDialog(); }));
+    gdm->addAction(act(QStringLiteral("view.guidesclear"), QStringLiteral("&Clear Guides"), {}, [this] {
+        Document *d = currentDoc();
+        if (!d || (d->guides.v.isEmpty() && d->guides.h.isEmpty())) return;
+        GuideSettings g = d->guides;
+        g.v.clear();
+        g.h.clear();
+        d->setGuides(g);
+    }));
+    m->addSeparator();
+    // application-wide view options (this session only)
+    auto appToggle = [this](const char *id, const QString &text, const QKeySequence &key, bool AppState::*field) {
+        QAction *a = act(QString::fromLatin1(id), text, key, [this, field] {
+            appState().*field = !(appState().*field);
+            appState().notifyOptions();
+            updateActions();
+        });
+        a->setCheckable(true);
+        a->setChecked(appState().*field);
+        return a;
+    };
+    { QAction *t = appToggle("view.pixelgrid", QStringLiteral("&Pixel Grid"), {}, &AppState::pixelGrid);
+        m->addAction(t);
+        t->setToolTip(QStringLiteral("Show a 1 pixel grid over the canvas at 800% and above")); }
+    { QAction *t = appToggle("view.snappixel", QStringLiteral("Snap to P&ixel"), {}, &AppState::snapToPixel);
+        m->addAction(t);
+        t->setToolTip(QStringLiteral("Snap to whole pixels when the grid, guides or smart guides do not apply")); }
+    { QAction *t = appToggle("view.hideedges", QStringLiteral("Hide Ed&ges"), QKeySequence(QStringLiteral("Ctrl+H")), &AppState::hideEdges);
+        m->addAction(t);
+        t->setToolTip(QStringLiteral("Hide selection outlines, handles and the hover highlight")); }
+    m->addSeparator();
+    {
+        QAction *a = act(QStringLiteral("view.hidepanels"), QStringLiteral("Hide Pane&ls"), QKeySequence(QStringLiteral("F4")), [this] { togglePanelsHidden(); });
+        a->setCheckable(true);
+        m->addAction(a);
+        QAction *f = act(QStringLiteral("view.fullscreen"), QStringLiteral("&Full Screen"), {}, [this] {
+            if (isFullScreen()) showNormal(); else showFullScreen();
+            updateActions();
+        });
+        f->setCheckable(true);
+        m->addAction(f);
+    }
     // smart snapping (application preferences, saved with Preferences)
     {
         auto prefToggle = [this](const char *id, const QString &text, bool Prefs::*field) {
@@ -892,6 +1025,26 @@ void MainWindow::buildMenus() {
     ap->addAction(act(QStringLiteral("path.simplify"), QStringLiteral("&Simplify..."), {}, [this] { alterPathDialog(0); }));
     ap->addAction(act(QStringLiteral("path.expand"), QStringLiteral("&Expand Stroke..."), {}, [this] { alterPathDialog(1); }));
     ap->addAction(act(QStringLiteral("path.inset"), QStringLiteral("&Inset Path..."), {}, [this] { alterPathDialog(2); }));
+    ap->addSeparator();
+    // anchor editing (Subselection): the selected anchors, else every anchor of the selected paths
+    auto canvasCmd = [this](std::function<bool(Canvas *)> f, const QString &none) {
+        return [this, f, none] {
+            DocumentView *v = currentView();
+            if (v && !f(v->canvas())) statusBar()->showMessage(none, 4000);
+        };
+    };
+    ap->addAction(act(QStringLiteral("path.cornerpoints"), QStringLiteral("Convert to Co&rner Points"), {},
+                      canvasCmd([](Canvas *c) { return c->setNodesSmooth(false); }, QStringLiteral("No smooth points selected"))));
+    ap->addAction(act(QStringLiteral("path.smoothpoints"), QStringLiteral("Convert to S&mooth Points"), {},
+                      canvasCmd([](Canvas *c) { return c->setNodesSmooth(true); }, QStringLiteral("No corner points selected"))));
+    ap->addAction(act(QStringLiteral("path.close"), QStringLiteral("C&lose Path"), {}, withDoc([this](Document *d) {
+        int n = 0;
+        for (VObject *o : d->selectedEditable()) if (paths::closePath(*o)) ++n;
+        if (n) d->commit(QStringLiteral("Close Path"));
+        else statusBar()->showMessage(QStringLiteral("Select an open path"), 4000);
+    })));
+    ap->addAction(act(QStringLiteral("path.open"), QStringLiteral("&Open Path"), {},
+                      canvasCmd([](Canvas *c) { return c->openSelectedPath(); }, QStringLiteral("Select a closed path"))));
     ap->addSeparator();
     ap->addAction(act(QStringLiteral("path.convert"), QStringLiteral("&Convert to Paths"), QKeySequence(QStringLiteral("Ctrl+Shift+P")), withDoc([](Document *d) {
         if (paths::convertToPaths(*d)) d->commit(QStringLiteral("Convert to Paths"));
@@ -1137,11 +1290,15 @@ void MainWindow::buildMenus() {
                                           {QStringLiteral("Align"), QStringLiteral("Shift+F7")}, {QStringLiteral("Styles"), QStringLiteral("Shift+F11")},
                                           {QStringLiteral("Library"), QStringLiteral("F11")}};
     for (CollapsiblePanel *p : m_panels) {
-        QAction *a = act(QStringLiteral("window.") + p->title().toLower(), p->title(), QKeySequence(keys.value(p->title())), [p] {
-            if (!p->isVisible() || p->isCollapsed()) { p->show(); p->setCollapsed(false); } else p->setCollapsed(true);
+        QAction *a = act(QStringLiteral("window.") + p->title().toLower(), p->title(), QKeySequence(keys.value(p->title())), [this, p] {
+            // a panel in a closed / floating group window: show that window too
+            if (!p->isVisible() || p->isCollapsed()) { m_docking->revealPanel(p); p->setCollapsed(false); } else p->setCollapsed(true);
         });
         m->addAction(a);
     }
+    m->addSeparator();
+    // every panel back in the Panels dock in its default order, and the docks at their default sides
+    m->addAction(act(QStringLiteral("window.resetpanels"), QStringLiteral("&Reset Panel Layout"), {}, [this] { m_docking->resetLayout(); }));
 
     // ---- Help
     m = mb->addMenu(QStringLiteral("&Help"));
@@ -1150,6 +1307,7 @@ void MainWindow::buildMenus() {
         QMessageBox::information(this, QStringLiteral("Supported Formats"), ImageIO::codecSummary());
     }));
     m->addSeparator();
+    m->addAction(act(QStringLiteral("help.check_updates"), QStringLiteral("Check for &Updates..."), {}, [this] { checkForUpdates(); }));
     m->addAction(act(QStringLiteral("help.about"), QStringLiteral("&About %1").arg(brand::name()), {}, [this] {
         QMessageBox box(this);
         box.setWindowTitle(QStringLiteral("About %1").arg(brand::name()));
@@ -1298,6 +1456,10 @@ void MainWindow::buildMenus() {
     }
     m_actions[QStringLiteral("file.import")]->setIcon(stdIcon(QStyle::SP_ArrowDown));
     m_actions[QStringLiteral("file.export")]->setIcon(stdIcon(QStyle::SP_ArrowUp));
+    // toolbar buttons show the action's shortcut in their tooltip ("Save (Ctrl+S)"), kept current by
+    // refreshToolShortcutLabels() when the shortcut set changes
+    for (QAction *a : tb->actions())
+        if (!a->objectName().isEmpty()) a->setProperty("lwToolbarTip", true);
 }
 
 // ---------------------------------------------------------------- [ / ] tip size
@@ -1512,6 +1674,55 @@ void MainWindow::updateTitle() {
     }
 }
 
+// View > Guides > New Guide...: a guide at an exact position (px)
+void MainWindow::newGuideDialog() {
+    Document *d = currentDoc();
+    if (!d) return;
+    QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("NewGuideDialog"));
+    dlg.setWindowTitle(QStringLiteral("New Guide"));
+    auto *f = new QFormLayout(&dlg);
+    auto *orient = new QComboBox(&dlg);
+    orient->setObjectName(QStringLiteral("guideOrientation"));
+    orient->addItem(QStringLiteral("Horizontal"));
+    orient->addItem(QStringLiteral("Vertical"));
+    auto *pos = new PopupSliderDoubleField(&dlg);
+    pos->setObjectName(QStringLiteral("guidePosition"));
+    pos->setDecimals(1);
+    pos->setRange(-100000, 100000);
+    pos->setSuffix(QStringLiteral(" px"));
+    f->addRow(QStringLiteral("Orientation:"), orient);
+    f->addRow(QStringLiteral("Position:"), pos);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    f->addRow(bb);
+    pos->setFocus();
+    pos->selectAll();
+    if (dlg.exec() != QDialog::Accepted) return;
+    GuideSettings g = d->guides;
+    QVector<double> &list = orient->currentIndex() == 1 ? g.v : g.h;
+    if (!list.contains(pos->value())) list << pos->value();
+    g.show = true;
+    if (!(g == d->guides)) d->setGuides(g);
+}
+
+// View > Hide Panels (F4): hide every dock (Tools, Properties, panels, Find); again restores
+// exactly the docks that were visible.
+void MainWindow::togglePanelsHidden() {
+    if (!m_panelsHidden) {
+        m_hiddenDocks.clear();
+        for (QDockWidget *dk : findChildren<QDockWidget *>(QString(), Qt::FindDirectChildrenOnly))
+            if (dk->isVisible()) { m_hiddenDocks << dk; dk->hide(); }
+        m_panelsHidden = true;
+    } else {
+        for (const QPointer<QDockWidget> &dk : m_hiddenDocks) if (dk) dk->show();
+        m_hiddenDocks.clear();
+        m_panelsHidden = false;
+    }
+    updateActions();
+}
+
 void MainWindow::updateActions() {
     Document *d = currentDoc();
     const bool has = d != nullptr;
@@ -1554,6 +1765,7 @@ void MainWindow::updateActions() {
     if (auto *a = action(QStringLiteral("edit.pasteattributes"))) a->setEnabled(sel && !g_clipboard.isEmpty());
 
     int nEdit = 0, nText = 0, nBmp = 0, nInst = 0, nConvert = 0, nToPath = 0, nAlter = 0, nSplit = 0, nOnPath = 0, nFx = 0, nGuide = 0;
+    int nPath = 0, nOpenPath = 0, nClosedPath = 0;
     if (sel) {
         for (VObject *o : d->selectedEditable()) {
             ++nEdit;
@@ -1567,6 +1779,7 @@ void MainWindow::updateActions() {
                 if (o->type != ObjType::Line) ++nAlter;
             }
             if (o->type == ObjType::Path && !o->contours.isEmpty()) ++nSplit;
+            if (o->type == ObjType::Path) { ++nPath; ++(o->closed ? nClosedPath : nOpenPath); }
             if (!o->effects.isEmpty()) ++nFx;
         }
     }
@@ -1630,6 +1843,10 @@ void MainWindow::updateActions() {
     en("path.expand", nConvert > 0);
     en("path.inset", nAlter > 0);
     en("path.convert", nToPath > 0);
+    en("path.cornerpoints", nPath > 0);
+    en("path.smoothpoints", nPath > 0);
+    en("path.close", nOpenPath > 0);
+    en("path.open", nClosedPath > 0);
 
     // Text styles apply to selected text, or to the Text tool's defaults
     const bool textStyle = nText > 0 || appState().tool() == Tool::Text;
@@ -1689,6 +1906,14 @@ void MainWindow::updateActions() {
     check(QStringLiteral("view.guideslock"), has && d->guides.lock);
     check(QStringLiteral("view.guidessnap"), has && d->guides.snap);
     check(QStringLiteral("view.rulers"), appState().showRulers);
+    for (const QString &id : {QStringLiteral("view.guidenew"), QStringLiteral("view.guidesclear")}) if (auto *a = action(id)) a->setEnabled(has);
+    if (auto *a = action(QStringLiteral("view.guidesclear"))) a->setEnabled(has && (!d->guides.v.isEmpty() || !d->guides.h.isEmpty()));
+    if (auto *a = action(QStringLiteral("view.centersel"))) a->setEnabled(has);
+    check(QStringLiteral("view.pixelgrid"), appState().pixelGrid);
+    check(QStringLiteral("view.snappixel"), appState().snapToPixel);
+    check(QStringLiteral("view.hideedges"), appState().hideEdges);
+    check(QStringLiteral("view.hidepanels"), m_panelsHidden);
+    check(QStringLiteral("view.fullscreen"), isFullScreen());
     if (auto *a = action(QStringLiteral("edit.undo"))) {
         a->setEnabled(has && d->canUndo());
         a->setText(has && d->canUndo() ? QStringLiteral("&Undo %1").arg(d->history()[d->historyIndex()].label) : QStringLiteral("&Undo"));
@@ -1862,7 +2087,6 @@ void MainWindow::animateSelectionDialog() {
 
 void MainWindow::showNotes(const QString &title, const QString &intro, const QStringList &notes) {
     if (notes.isEmpty()) return;
-    m_lastNotes = notes;
     // modeless and non-blocking, so drag-and-drop of several files is not held up and the
     // canvas keeps keyboard focus; only the newest note box is kept
     for (QMessageBox *old : findChildren<QMessageBox *>(QStringLiteral("formatNotes"), Qt::FindDirectChildrenOnly)) old->close();
@@ -1881,9 +2105,9 @@ void MainWindow::closeEvent(QCloseEvent *e) {
         auto *v = qobject_cast<DocumentView *>(m_tabs->widget(i));
         if (v && !maybeSave(v->doc())) { e->ignore(); return; }
     }
-    if (m_panelStack) {
+    if (m_docking) {
         QSettings st;
-        m_panelStack->saveLayout(st);
+        m_docking->saveLayout(st);   // panel order, groups, floating windows, dock areas
     }
     e->accept();
 }
@@ -2259,12 +2483,25 @@ void MainWindow::fileExportHtml() {
     if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".html");
     m_lastDir = QFileInfo(path).absolutePath();
     QString err;
-    QStringList written;
-    if (!html::exportHtml(*d, path, dlg.options(), &err, &written)) {
+    QStringList written, warnings;
+    if (!html::exportHtml(*d, path, dlg.options(), &err, &written, &warnings)) {
         QMessageBox::warning(this, QStringLiteral("Export HTML"), QStringLiteral("Could not export %1:\n%2").arg(path, err));
         return;
     }
-    statusBar()->showMessage(QStringLiteral("Exported %1 (%2 file(s))").arg(path).arg(written.size()), 6000);
+    statusBar()->showMessage(warnings.isEmpty() ? QStringLiteral("Exported %1 (%2 file(s))").arg(path).arg(written.size())
+                                                : QStringLiteral("Exported %1 (%2 file(s), %3 warning(s))").arg(path).arg(written.size()).arg(warnings.size()), 6000);
+    if (!warnings.isEmpty()) {
+        // overlapping slices are left out of the page: say so instead of dropping them silently
+        for (QMessageBox *old : findChildren<QMessageBox *>(QStringLiteral("htmlExportWarnings"), Qt::FindDirectChildrenOnly)) old->close();
+        auto *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("Export HTML"),
+                                    QStringLiteral("Exported %1 (%2 file(s)), with %3 warning(s).").arg(path).arg(written.size()).arg(warnings.size()),
+                                    QMessageBox::Ok, this);
+        box->setObjectName(QStringLiteral("htmlExportWarnings"));
+        box->setInformativeText(QStringLiteral("\u2022 ") + warnings.join(QStringLiteral("\n\u2022 ")));
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setWindowModality(Qt::NonModal);
+        box->show();
+    }
 }
 
 void MainWindow::fileExportFavicons() {
@@ -4172,6 +4409,8 @@ QMenu *MainWindow::buildCanvasContextMenu(Document *d) {
             for (const char *id : {"path.union", "path.intersect", "path.punch", "path.crop"}) add(cp, id);
             QMenu *ap = sub(QStringLiteral("Alter Pat&h"), "ctxAlterPath");
             for (const char *id : {"path.simplify", "path.expand", "path.inset"}) add(ap, id);
+            ap->addSeparator();
+            for (const char *id : {"path.cornerpoints", "path.smoothpoints", "path.close", "path.open"}) add(ap, id);
             ap->addSeparator();
             add(ap, "path.convert");
         }

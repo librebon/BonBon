@@ -258,19 +258,19 @@ void healDab(QImage &img, const QImage &srcIn, QPointF c, QPointF offset, double
             // does the same (dark dots stay dark brown).
             double o[4];
             o[3] = qBound(0.0, double(sp.ch[3][i] + (md.ch[3][i] - ms.ch[3][i])), 255.0);
-            auto unpre = [](const Patch &p, int i, double out[3]) {
-                const double a = p.ch[3][i];
+            auto unpre = [](const Patch &p, int idx, double out[3]) {
+                const double a = p.ch[3][idx];
                 if (a > 1.0) {
-                    out[0] = p.ch[0][i] * 255.0 / a;
-                    out[1] = p.ch[1][i] * 255.0 / a;
-                    out[2] = p.ch[2][i] * 255.0 / a;
+                    out[0] = p.ch[0][idx] * 255.0 / a;
+                    out[1] = p.ch[1][idx] * 255.0 / a;
+                    out[2] = p.ch[2][idx] * 255.0 / a;
                 } else {
-                    out[0] = p.ch[0][i];
-                    out[1] = p.ch[1][i];
-                    out[2] = p.ch[2][i];
+                    out[0] = p.ch[0][idx];
+                    out[1] = p.ch[1][idx];
+                    out[2] = p.ch[2][idx];
                 }
             };
-            auto luma = [](const double c[3]) { return 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]; };
+            auto luma = [](const double rgb[3]) { return 0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]; };
             double sRGB[3], msRGB[3], mdRGB[3];
             unpre(sp, i, sRGB);
             unpre(ms, i, msRGB);

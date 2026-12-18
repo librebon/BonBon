@@ -595,7 +595,109 @@ static QPixmap drawNamed(const QString &n) {
     return pm;
 }
 
+// Align panel icons (16x16 logical, drawn at 2x). Fireworks-style: a reference edge drawn as a
+// solid ink bar and two objects of different sizes lined up against it. Coordinates are on the
+// half-pixel grid so 1 px strokes land on whole device pixels at 2x and stay crisp at 1x.
+static QPixmap drawAlign(int how) {
+    QPixmap pm = canvas(16);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    const QColor c = ink();
+    const QColor fill(kBlue.red(), kBlue.green(), kBlue.blue(), 150);
+    auto edge = [&](qreal x1, qreal y1, qreal x2, qreal y2) {
+        p.setPen(QPen(c, 1.5, Qt::SolidLine, Qt::FlatCap));
+        p.drawLine(QPointF(x1, y1), QPointF(x2, y2));
+    };
+    auto obj = [&](const QRectF &r) {
+        p.setPen(QPen(c, 1.0));
+        p.setBrush(fill);
+        p.drawRect(r);
+    };
+    auto stroke = [&](qreal w = 1.2) { p.setPen(QPen(c, w, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin)); p.setBrush(Qt::NoBrush); };
+    auto head = [&](const QPointF &tip, qreal dx, qreal dy) {   // small filled arrow head, (dx,dy) = direction it points
+        const QPointF n(-dy, dx);
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawPolygon(QPolygonF({tip, tip - QPointF(dx, dy) * 3.0 + n * 2.0, tip - QPointF(dx, dy) * 3.0 - n * 2.0}));
+    };
+    switch (how) {
+    case 0:   // align left
+        edge(1.5, 1, 1.5, 15);
+        obj(QRectF(3.5, 2.5, 11, 4));
+        obj(QRectF(3.5, 9.5, 7, 4));
+        break;
+    case 1:   // align centre (vertical axis)
+        edge(8, 1, 8, 15);
+        obj(QRectF(2.5, 2.5, 11, 4));
+        obj(QRectF(4.5, 9.5, 7, 4));
+        break;
+    case 2:   // align right
+        edge(14.5, 1, 14.5, 15);
+        obj(QRectF(1.5, 2.5, 11, 4));
+        obj(QRectF(5.5, 9.5, 7, 4));
+        break;
+    case 3:   // align top
+        edge(1, 1.5, 15, 1.5);
+        obj(QRectF(2.5, 3.5, 4, 11));
+        obj(QRectF(9.5, 3.5, 4, 7));
+        break;
+    case 4:   // align middle (horizontal axis)
+        edge(1, 8, 15, 8);
+        obj(QRectF(2.5, 2.5, 4, 11));
+        obj(QRectF(9.5, 4.5, 4, 7));
+        break;
+    case 5:   // align bottom
+        edge(1, 14.5, 15, 14.5);
+        obj(QRectF(2.5, 1.5, 4, 11));
+        obj(QRectF(9.5, 5.5, 4, 7));
+        break;
+    case 6:   // distribute horizontally: bars at both ends, objects between
+        edge(1.5, 1, 1.5, 15);
+        edge(14.5, 1, 14.5, 15);
+        obj(QRectF(4.5, 3.5, 3, 9));
+        obj(QRectF(9.5, 3.5, 3, 9));
+        break;
+    case 7:   // distribute vertically
+        edge(1, 1.5, 15, 1.5);
+        edge(1, 14.5, 15, 14.5);
+        obj(QRectF(3.5, 4.5, 9, 3));
+        obj(QRectF(3.5, 9.5, 9, 3));
+        break;
+    case 8:   // make same width: two objects of equal width, stacked, with a width arrow under them
+        obj(QRectF(3.5, 1.5, 9, 3));
+        obj(QRectF(3.5, 6.5, 9, 3));
+        stroke(1.1);
+        p.drawLine(QPointF(4.5, 13), QPointF(11.5, 13));
+        head(QPointF(3, 13), -1, 0);
+        head(QPointF(13, 13), 1, 0);
+        break;
+    case 9:   // make same height: two objects of equal height, side by side, with a height arrow beside them
+        obj(QRectF(1.5, 3.5, 3, 9));
+        obj(QRectF(6.5, 3.5, 3, 9));
+        stroke(1.1);
+        p.drawLine(QPointF(13, 4.5), QPointF(13, 11.5));
+        head(QPointF(13, 3), 0, -1);
+        head(QPointF(13, 13), 0, 1);
+        break;
+    default:
+        break;
+    }
+    p.end();
+    return pm;
+}
+
+static QPixmap drawOptionsMenu() {
+    QPixmap pm = canvas(16);
+    QPainter p(&pm);
+    p.setPen(QPen(ink(), 1.5, Qt::SolidLine, Qt::FlatCap));
+    for (qreal y : {4.0, 8.0, 12.0}) p.drawLine(QPointF(3, y), QPointF(13, y));
+    p.end();
+    return pm;
+}
+
 QIcon tool(Tool t) { return themed([t] { return drawTool(t); }); }
+QIcon align(int how) { return themed([how] { return drawAlign(how); }); }
+QIcon optionsMenu() { return themed([] { return drawOptionsMenu(); }); }
 QIcon named(const QString &n) { return themed([n] { return drawNamed(n); }); }
 
 QPixmap paintedBn(int size) {

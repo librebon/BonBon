@@ -260,6 +260,9 @@ bool readPsd(const QByteArray &d, LayeredImage &out, QString *err) {
     ColorCtx cc{mode, depth, {}};
     const quint32 cmLen = r.u32();
     if (mode == 2 && cmLen >= 768) {
+        // the palette is read straight from the buffer: the whole colour-mode section (and so the
+        // 768 palette bytes) must actually be present
+        if (!r.need(qint64(cmLen))) { setErr(err, QStringLiteral("PSD: truncated colour mode data")); return false; }
         const qint64 b = r.pos;
         for (int i = 0; i < 256; ++i) cc.pal << qRgb(r.p[b + i], r.p[b + 256 + i], r.p[b + 512 + i]);
     }

@@ -353,9 +353,9 @@ PreferencesDialog::PreferencesDialog(QWidget *parent, int initialTab) : QDialog(
     note->setEnabled(false);
     tf->addRow(note);
     tabs->addTab(th, QStringLiteral("Themes"));
-    connect(m_theme, &QComboBox::currentIndexChanged, this, [this] { loadSeedControls(); syncPasteboard(); previewTheme(); updateSeedPreview(); });
-    connect(m_followSystem, &QCheckBox::toggled, this, [this] { syncPasteboard(); previewTheme(); });
-    connect(m_accentOverride, &QCheckBox::toggled, this, [this](bool on) { m_accent->setEnabled(on); previewTheme(); });
+    connect(m_theme, &QComboBox::currentIndexChanged, this, [this] { loadSeedControls(); syncAccent(); syncPasteboard(); previewTheme(); updateSeedPreview(); });
+    connect(m_followSystem, &QCheckBox::toggled, this, [this] { syncAccent(); syncPasteboard(); previewTheme(); });
+    connect(m_accentOverride, &QCheckBox::toggled, this, [this] { syncAccent(); previewTheme(); });   // swatch stays clickable while unchecked
     connect(m_accent, &ColorButton::colorPicked, this, [this] { m_accentOverride->setChecked(true); previewTheme(); });
     connect(m_pasteboardOverride, &QCheckBox::toggled, this, [this] { syncPasteboard(); previewTheme(); });
     connect(m_pasteboard, &ColorButton::colorPicked, this, [this] { m_pasteboardOverride->setChecked(true); previewTheme(); });
@@ -431,13 +431,8 @@ PreferencesDialog::PreferencesDialog(QWidget *parent, int initialTab) : QDialog(
 
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this, [this] {
-        Prefs d;
-        d.theme = theme::defaultId();
-        d.userThemes = m_user;   // defaults never throw away saved themes
-        setPrefs(d);
-        previewTheme();
-    });
+    bb->button(QDialogButtonBox::RestoreDefaults)->setToolTip(QStringLiteral("Restore the defaults of the current tab only"));
+    connect(bb->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, this, &PreferencesDialog::restoreDefaultsForCurrentTab);
     v->addWidget(bb);
     m_original = appState().prefs;
     setPrefs(appState().prefs);
@@ -494,6 +489,7 @@ void PreferencesDialog::seedEdited() {
     s->mode = m_seedMode->currentIndex();
     s->vibrancy = m_vibrancy->value();
     theme::setGenerated(m_custom, m_user);
+    syncAccent();
     syncPasteboard();
     previewTheme();
     updateSeedPreview();
@@ -548,7 +544,7 @@ QString PreferencesDialog::saveCustomAs(const QString &name) {
     theme::setGenerated(m_custom, m_user);
     const QString id = theme::userId(copy.name);
     fillThemeCombo(id);
-    loadSeedControls(); syncPasteboard(); previewTheme(); updateSeedPreview();
+    loadSeedControls(); syncAccent(); syncPasteboard(); previewTheme(); updateSeedPreview();
     return id;
 }
 
@@ -560,7 +556,7 @@ bool PreferencesDialog::renameCustom(const QString &name) {
     theme::setGenerated(m_custom, m_user);
     const QString id = theme::userId(s->name);
     fillThemeCombo(id);
-    loadSeedControls(); syncPasteboard(); previewTheme(); updateSeedPreview();
+    loadSeedControls(); syncAccent(); syncPasteboard(); previewTheme(); updateSeedPreview();
     return true;
 }
 
@@ -570,7 +566,7 @@ bool PreferencesDialog::deleteCustom() {
     m_user.removeAt(int(s - m_user.data()));
     theme::setGenerated(m_custom, m_user);
     fillThemeCombo(theme::customId());
-    loadSeedControls(); syncPasteboard(); previewTheme(); updateSeedPreview();
+    loadSeedControls(); syncAccent(); syncPasteboard(); previewTheme(); updateSeedPreview();
     return true;
 }
 
@@ -583,7 +579,7 @@ bool PreferencesDialog::importThemeFile(const QString &path, QString *error) {
     m_user.append(sp);
     theme::setGenerated(m_custom, m_user);
     fillThemeCombo(theme::userId(sp.name));
-    loadSeedControls(); syncPasteboard(); previewTheme(); updateSeedPreview();
+    loadSeedControls(); syncAccent(); syncPasteboard(); previewTheme(); updateSeedPreview();
     return true;
 }
 
@@ -596,6 +592,14 @@ bool PreferencesDialog::exportThemeFile(const QString &path, QString *error) con
         return false;
     }
     return true;
+}
+
+// While "Custom accent color" is unchecked the swatch shows the resolved theme's own accent (like the
+// pasteboard swatch), so ticking the box starts from the colour currently in use.
+void PreferencesDialog::syncAccent() {
+    if (m_loading || m_accentOverride->isChecked()) return;
+    theme::setGenerated(m_custom, m_user);
+    m_accent->setColor(theme::accent(theme::resolve(m_theme->currentData().toString(), m_followSystem->isChecked())));
 }
 
 void PreferencesDialog::syncPasteboard() {
@@ -645,8 +649,7 @@ void PreferencesDialog::setPrefs(const Prefs &p) {
     loadSeedControls();
     m_followSystem->setChecked(p.themeFollowSystem);
     m_accentOverride->setChecked(p.accentOverride);
-    m_accent->setColor(p.accentColor);
-    m_accent->setEnabled(p.accentOverride);
+    m_accent->setColor(p.accentOverride ? p.accentColor : theme::accent(theme::resolve(p.theme, p.themeFollowSystem)));
     m_pasteboardOverride->setChecked(p.pasteboardOverride);
     m_pasteboard->setColor(p.pasteboardOverride ? p.pasteboardColor : theme::pasteboard(theme::resolve(p.theme, p.themeFollowSystem)));
     m_loading = false;
@@ -725,8 +728,11 @@ Prefs PreferencesDialog::prefs() const {
     p.selectionColor = m_selColor->color();
     p.theme = m_theme->currentData().toString();
     p.themeFollowSystem = m_followSystem->isChecked();
-    p.accentOverride = m_accentOverride->isChecked();
     p.accentColor = m_accent->color();
+    // an accent colour that differs from the theme's is an override even if the box was not ticked
+    p.accentOverride = m_accentOverride->isChecked()
+        || p.accentColor != theme::accent(theme::resolve(p.theme, p.themeFollowSystem));
+    if (!p.accentOverride) p.accentColor = m_original.accentColor;
     p.customSeed = m_custom.seed;
     p.customMode = m_custom.mode;
     p.customVibrancy = m_custom.vibrancy;
@@ -828,4 +834,80 @@ void PreferencesDialog::importSettings() {
     if (m_keyboard) { m_keyboard->refillSets(); m_keyboard->refillTree(); }
     if (auto *mw = qobject_cast<MainWindow *>(parentWidget())) shortcuts::Manager::get().apply(mw);
     QMessageBox::information(this, QStringLiteral("Import Settings"), QStringLiteral("Imported preferences from %1").arg(path));
+}
+
+// Restore Defaults only resets the tab that is showing; the other tabs keep their
+// (possibly unsaved) values. Changes still only take effect on OK, except the
+// Themes live preview and the live General toggles, which follow their widgets.
+void PreferencesDialog::restoreDefaultsForCurrentTab() {
+    QWidget *tab = m_tabs->currentWidget();
+    if (tab == m_keyboard) {
+        // back to the built-in shortcut set; saved custom sets are kept (like saved themes)
+        shortcuts::Manager::get().setCurrent(brand::nameLower());
+        m_keyboard->refillSets();
+        m_keyboard->refillTree();
+        if (auto *mw = qobject_cast<MainWindow *>(parentWidget())) shortcuts::Manager::get().apply(mw);
+        return;
+    }
+    const QString name = m_tabs->tabText(m_tabs->currentIndex());
+    Prefs p = prefs();
+    const Prefs d;   // built-in defaults (theme is the brand default)
+    if (name == QLatin1String("General")) {
+        p.undoSteps = d.undoSteps;
+        p.undoMemoryMB = d.undoMemoryMB;
+        p.defaultStroke = d.defaultStroke;
+        p.defaultFill = d.defaultFill;
+        p.highlightColor = d.highlightColor;
+        p.selectionColor = d.selectionColor;
+        p.interpolation = d.interpolation;
+        p.recentFiles = d.recentFiles;
+        p.hdrToneMap = d.hdrToneMap;
+        p.hdrExposure = d.hdrExposure;
+        p.carryToolSettings = d.carryToolSettings;
+        p.pasteAtMouse = d.pasteAtMouse;
+        p.dropImagesFlattened = d.dropImagesFlattened;
+        p.useSystemIcons = d.useSystemIcons;
+        p.useSystemFileDialogs = d.useSystemFileDialogs;
+        p.enableWebFeatures = d.enableWebFeatures;
+        p.useSystemFonts = d.useSystemFonts;
+        p.useCustomFonts = d.useCustomFonts;
+        p.customFontDir = d.customFontDir;
+    } else if (name == QLatin1String("Editing")) {
+        p.mouseHighlight = d.mouseHighlight;
+        p.brushSizeCursors = d.brushSizeCursors;
+        p.preciseCursors = d.preciseCursors;
+        p.checkerboard = d.checkerboard;
+        p.canvasShadow = d.canvasShadow;
+        p.canvasBorder = d.canvasBorder;
+        p.fitMargin = d.fitMargin;
+        p.snapToCanvas = d.snapToCanvas;
+        p.snapToObjects = d.snapToObjects;
+        p.pickDistance = d.pickDistance;
+        p.gridSize = d.gridSize;
+        p.gridColor = d.gridColor;
+        p.flyoutHoldMs = d.flyoutHoldMs;
+        p.sliderOrientation = d.sliderOrientation;
+        p.shiftFineSpeed = d.shiftFineSpeed;
+        p.ctrlSnapIncrement = d.ctrlSnapIncrement;
+    } else if (name == QLatin1String("Themes")) {
+        p.theme = theme::defaultId();
+        p.themeFollowSystem = d.themeFollowSystem;
+        p.accentOverride = d.accentOverride;
+        p.accentColor = d.accentColor;
+        p.pasteboardOverride = d.pasteboardOverride;
+        p.pasteboardColor = d.pasteboardColor;
+        p.customSeed = d.customSeed;
+        p.customMode = d.customMode;
+        p.customVibrancy = d.customVibrancy;
+        // saved custom themes (p.userThemes) are kept
+    } else if (name == QLatin1String("Tablet")) {
+        p.tabletCurve = d.tabletCurve;
+        p.tabletMinSize = d.tabletMinSize;
+        p.tabletMinOpacity = d.tabletMinOpacity;
+        p.tabletEraser = d.tabletEraser;
+    } else {
+        return;
+    }
+    setPrefs(p);
+    if (name == QLatin1String("Themes")) previewTheme();
 }

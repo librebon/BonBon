@@ -49,6 +49,7 @@ public:
     void fitToWindow(bool zoomIn = true);
     void zoomToRect(const QRectF &docRect);   // fit docRect (with a margin) and centre it
     void actualSize();
+    void centerOn(QPointF docPt);   // pan so docPt is in the middle of the view (zoom unchanged)
     void setView(double z, QPointF docCenter); // zoom with docCenter in the middle of the view
     // Place the canvas flush with the view origin (no margin). Does not clamp.
     void pinToOrigin();
@@ -138,6 +139,20 @@ protected:
     void contextMenuEvent(QContextMenuEvent *e) override;
 
 public:
+    // Subselection anchor editing (the white arrow). The anchors refer to the single selected
+    // object (a path, line, polygon slice / hotspot, or a rectangle / ellipse, which becomes a path
+    // when an anchor is dragged); they are cleared when the selection changes.
+    QVector<int> selectedNodes() const;                          // sorted, validated
+    void setSelectedNodes(quint64 id, const QVector<int> &nodes); // selects the object too
+    // Delete / Backspace with anchors selected: removes only those anchors (the object goes when
+    // nothing is left). False when no anchors are selected.
+    bool deleteSelectedNodes();
+    // Modify > Alter Path: the selected anchors (every anchor of the selected paths when none are
+    // selected) become corner / smooth points. True (and committed) when something changed.
+    bool setNodesSmooth(bool smooth);
+    // Modify > Alter Path > Open Path: at the selected anchor of a closed path (else the closing
+    // segment goes). True (and committed) when something changed.
+    bool openSelectedPath();
     void updateCursor();
     // Path Scrubber: true while its cursor shows "-" (Decrease mode, or Increase with Alt held)
     bool scrubCursorMinus() const;
@@ -177,7 +192,6 @@ private:
     quint64 pickObject(const QPointF &docPt, bool subselect, quint64 *enterOut = nullptr) const;
     int handleAt(const QPointF &viewPt) const;
     QVector<QRectF> handleRects(const QRectF &docBounds) const;
-    QRectF selectionViewRect();
     void beginPaint(const QPointF &d);
     void paintTo(const QPointF &d);
     void queuePaintPoint(const QPointF &d);
@@ -196,6 +210,8 @@ private:
     void status(const QString &m) { emit appState().statusMessage(m); }
     void clampOrigin();
     void drawGrid(QPainter &p);
+    void drawPixelGrid(QPainter &p);
+    QVector<QLineF> m_pixelGridLines;   // drawPixelGrid's line buffer, kept to avoid reallocating every paint
     void drawGuides(QPainter &p, const QRectF &canvasView);
     bool guideAt(const QPointF &viewPt, bool *vertical, int *index) const;
     bool snapsAtPress(Tool t) const;
@@ -429,7 +445,6 @@ private:
     int shapeHandleAt(const QPointF &viewPt) const;
     int m_shapeHandle = -1;
     // Content-Aware Remove tool: the painted mask (canvas px, Alpha8) and the target bitmap
-    QImage m_caMask;
     QPainterPath m_caPath;
     void finishContentAware();
     // the fill in progress: the worker gets copies of the image and mask; the result is applied
@@ -450,7 +465,22 @@ private:
     QVector<VObject *> scrubTargets() const;
     void scrubDab(const QPointF &docPt, bool alt);
     quint64 m_hoverId = 0;
-    int m_pointIndex = -1;
+    int m_pointIndex = -1;                  // the anchor grabbed last (its handles are hit first)
+    quint64 m_nodeOwner = 0;                // Subselection: the object whose anchors are selected
+    QVector<int> m_nodeSel;                 // the selected anchors (see selectedNodes())
+    VObject m_nodeStart;                    // PointEdit: the object at press (as a path for a rectangle / ellipse)
+    QPointF m_nodeGrabStart;                // PointEdit: the grabbed anchor at press
+    bool m_nodeConvert = false;             // PointEdit on a rectangle / ellipse: it becomes a path on the first move
+    bool m_nodeShiftFree = true;            // Shift may constrain the anchor drag to 45 degrees (not while it is the press-time toggle)
+    int m_nodeToggleOff = -1;               // Shift-click on a selected anchor: deselected on release without a drag
+    bool m_nodeAltClick = false;            // Alt-press on a smooth anchor: a click (no drag) makes it a corner
+    quint64 m_rubberNodeOwner = 0;          // Subselection marquee: the object whose anchors it picks
+    QVector<int> m_rubberNodeBase;          // Shift-marquee: anchors selected before
+    VObject *nodeTarget() const;            // the single selected object with editable anchors
+    bool subselectPress(QMouseEvent *e, const QPointF &docPt);
+    void startNodeDrag(VObject *o, int grabbed);
+    bool subselectMarquee();
+    bool penEditPath(const QPointF &viewPt, const QPointF &docPt);
     bool m_space = false;
     QTimer m_ants;
     int m_antsPhase = 0;

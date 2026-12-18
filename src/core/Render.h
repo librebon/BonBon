@@ -15,13 +15,11 @@ QImage renderFrame(const DocState &st, int frame, bool withBackground = true);
 QImage renderObjects(const QVector<VObject> &objs, const QRect &area);
 void setObjectVisualCacheEnabled(bool on);
 void clearObjectVisualCache();
-bool objectVisualCacheEnabled();
 int objectVisualCacheEntries();
 // Test hook: digest of a symbol body, including nested instance bodies.
 QByteArray symbolBodyDigest(quint64 symbolId);
 // Symbol-body blit cache (0.3.20): one raster per (body digest, frame, scale/interp).
 void setSymbolBodyBlitCacheEnabled(bool on);
 void clearSymbolBodyBlitCache();
-bool symbolBodyBlitCacheEnabled();
 int symbolBodyBlitCacheEntries();
 }

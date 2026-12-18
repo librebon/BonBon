@@ -59,8 +59,6 @@ private:
     void syncColors();
     void syncToolChecks(Tool t); // exactly one tool button checked, none else down
     QHash<int, QToolButton *> m_buttons;
-    QToolButton *m_webHide = nullptr;
-    QToolButton *m_webShow = nullptr;
     QWidget *m_webSection = nullptr;
     ColorButton *m_stroke, *m_fill;
     QToolButton *m_noStroke, *m_noFill;

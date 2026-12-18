@@ -5,8 +5,11 @@
 #include "io/LwdFormat.h"
 #include "core/Transform.h"
 #include <QToolButton>
+#include <QToolBar>
 #include <QJsonObject>
 #include "ui/LiquifyDialog.h"
+#include "ui/UpdateCheck.h"
+#include <QNetworkAccessManager>
 #include "ui/AppState.h"
 #include "ui/Canvas.h"
 #include "ui/Dialogs.h"
@@ -33,6 +36,8 @@
 #include "ui/DocumentView.h"
 #include "ui/MainWindow.h"
 #include "ui/Panels.h"
+#include "ui/PanelDocking.h"
+#include <QDockWidget>
 #include "ui/PixelUpscaleDialog.h"
 #include "ui/PropertyInspector.h"
 #include "ui/ProceduralDialog.h"
@@ -64,6 +69,7 @@
 #include <QTableWidget>
 #include <QTreeWidget>
 #include "ui/Theme.h"
+#include "ui/WelcomeDialog.h"
 #include "ui/ComboFit.h"
 #include <QToolTip>
 #include "Brand.h"
@@ -82,6 +88,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QToolButton>
+#include <QToolBar>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QTemporaryDir>
@@ -98,10 +105,15 @@
 #include "ui/Rulers.h"
 #include "ui/ViewGeometry.h"
 #include "ui/PreferencesDialog.h"
+#include "ui/Shortcuts.h"
+#include "ui/TabletPrefs.h"
+#include "core/Tablet.h"
+#include <QDialogButtonBox>
 #include "ui/ZoomField.h"
 #include <QClipboard>
 #include <QStyleOption>
 #include "core/SelectionMask.h"
+#include "core/Paths.h"
 #include "io/LwdFormat.h"
 #include <QListWidget>
 
@@ -123,6 +135,8 @@ void drag(Canvas *c, QPointF a, QPointF b, int steps = 6, Qt::KeyboardModifiers 
 
 void click(Canvas *c, QPointF a) { drag(c, a, a, 0); }
 
+QPointF p0(Document *d, quint64 id) { return d->find(id)->points[0]; }
+
 int countObjects(Document *d) {
     int n = 0;
     for (int li = 0; li < d->s.layers.size(); ++li) n += d->objects(li).size();
@@ -139,7 +153,7 @@ const VObject *lastObject(Document *d) {
 void autoAnswer(const QString &text) {
     QTimer::singleShot(50, [text] {
         for (QWidget *w : QApplication::topLevelWidgets())
-            if (auto *dlg = qobject_cast<QInputDialog *>(w); dlg && dlg->isVisible()) { dlg->setTextValue(text); dlg->accept(); return; }
+            if (auto *dlg = qobject_cast<QInputDialog *>(w); dlg && dlg->isVisible()) { dlg->setTextValue(text); static_cast<QDialog *>(dlg)->accept(); return; }
     });
 }
 
@@ -1512,7 +1526,7 @@ private slots:
                 if (auto *dlg = qobject_cast<HtmlExportDialog *>(tw); dlg && dlg->isVisible()) {
                     dlg->findChild<QLineEdit *>(QStringLiteral("htmlPath"))->setText(html);
                     dlg->findChild<QComboBox *>(QStringLiteral("htmlLayout"))->setCurrentIndex(1);
-                    dlg->accept();
+                    static_cast<QDialog *>(dlg)->accept();
                 }
         });
         w->action(QStringLiteral("file.exporthtml"))->trigger();
@@ -1879,7 +1893,7 @@ private slots:
             QCoreApplication::processEvents();
             QCOMPARE(pix(10, 10), QColor(60, 60, 60));
             prev->setChecked(true);
-            dlg->accept();
+            static_cast<QDialog *>(dlg)->accept();
         });
         w->action(QStringLiteral("filter.levels"))->trigger();
         QVERIFY(sawPreview);
@@ -2493,7 +2507,7 @@ private slots:
             mode->setCurrentIndex(1);
             QVERIFY(QApplication::palette().color(QPalette::Window).lightnessF() > 0.6);
             seen = true;
-            dlg->accept();
+            static_cast<QDialog *>(dlg)->accept();
         });
         w->action(QStringLiteral("edit.preferences"))->trigger();
         QVERIFY(seen);
@@ -2697,7 +2711,7 @@ private slots:
             auto *combo = dlg->findChild<QComboBox *>(QStringLiteral("prefTheme"));
             combo->setCurrentIndex(combo->findData(QStringLiteral("nord")));
             auto *acc = dlg->findChild<ColorButton *>(QStringLiteral("prefAccentColor"));
-            QVERIFY(acc && !acc->isEnabled());
+            QVERIFY(acc && acc->isEnabled());   // clickable even while "Custom accent color" is unchecked
             dlg->findChild<QCheckBox *>(QStringLiteral("prefAccentOverride"))->setChecked(true);
             QVERIFY(acc->isEnabled());
             acc->setColor(QColor(0xE0, 0x40, 0x40));
@@ -2709,7 +2723,7 @@ private slots:
             QVERIFY(dlg->findChild<QCheckBox *>(QStringLiteral("prefPasteboardOverride"))->isChecked());
             QCOMPARE(appState().prefs.pasteboardColor, QColor(10, 20, 30));
             seen = true;
-            dlg->accept();
+            static_cast<QDialog *>(dlg)->accept();
         });
         w->action(QStringLiteral("edit.preferences"))->trigger();
         QVERIFY(seen);
@@ -2970,7 +2984,7 @@ private slots:
             mode->setCurrentIndex(2);
             QVERIFY(!x->isEnabled());
             dlg->findChild<QDoubleSpinBox *>(QStringLiteral("ntAngle"))->setValue(30);
-            dlg->accept();
+            static_cast<QDialog *>(dlg)->accept();
         });
         num->trigger();
         QVERIFY(saw);
@@ -3030,7 +3044,7 @@ private slots:
             auto *dlg = qobject_cast<QInputDialog *>(QApplication::activeModalWidget());
             QVERIFY(dlg);
             dlg->setDoubleValue(-30);
-            dlg->accept();
+            static_cast<QDialog *>(dlg)->accept();
         });
         w->action(QStringLiteral("modify.canvasrotate"))->trigger();
         QVERIFY(qAbs(xf::rotationOf(*obj(inst)) - 90) < 1e-6);
@@ -3460,7 +3474,7 @@ private slots:
             dlg->findChild<QComboBox *>(QStringLiteral("prefInterpolation"))->setCurrentIndex(3);
             dlg->findChild<ColorButton *>(QStringLiteral("prefDefaultFill"))->setColor(QColor(10, 200, 30));
             dlg->findChild<ColorButton *>(QStringLiteral("prefPasteboardColor"))->setColor(QColor(50, 50, 60));
-            dlg->accept();
+            static_cast<QDialog *>(dlg)->accept();
         });
         w->action(QStringLiteral("edit.preferences"))->trigger();
         QVERIFY(seen);
@@ -3653,6 +3667,235 @@ private slots:
         w->action(QStringLiteral("text.detach"))->trigger();
         QVERIFY(!gd->find(t.id)->textOnPath);
         gd->markClean();
+        w->action(QStringLiteral("file.close"))->trigger();
+        appState().setTool(Tool::Pointer);
+    }
+
+
+    // Subselection (white arrow) anchor editing and the path workflows of Fireworks (2.4 / 4.1)
+    void subselectAnchorEditing() {
+        DocumentView *v = w->addDocument(Document::createNew(300, 200, Qt::white));
+        Document *pd = v->doc();
+        Canvas *cv = v->canvas();
+        QTest::qWait(30);
+        auto addPath = [&](const QPolygonF &pts, bool closed) {
+            VObject o;
+            o.type = ObjType::Path;
+            o.points = pts;
+            o.closed = closed;
+            o.fillOn = closed;
+            o.fill = Qt::red;
+            o.strokeOn = true;
+            o.stroke = Qt::black;
+            o.strokeWidth = 1;
+            o.id = pd->newId();
+            pd->addObject(o, 0, false);
+            return o.id;
+        };
+        auto near = [](const QPointF &a, const QPointF &b) { return QLineF(a, b).length() < 2.0; };
+        auto label = [&] { return pd->history()[pd->historyIndex()].label; };
+        auto dclick = [&](QPointF dp, Qt::KeyboardModifiers m = Qt::NoModifier) {
+            const QPointF vp = cv->toView(dp);
+            sendMouse(cv, QEvent::MouseButtonPress, vp, Qt::LeftButton, Qt::LeftButton, m);
+            sendMouse(cv, QEvent::MouseButtonRelease, vp, Qt::LeftButton, Qt::NoButton, m);
+            sendMouse(cv, QEvent::MouseButtonDblClick, vp, Qt::LeftButton, Qt::LeftButton, m);
+            sendMouse(cv, QEvent::MouseButtonRelease, vp, Qt::LeftButton, Qt::NoButton, m);
+            QCoreApplication::processEvents();
+        };
+        const quint64 pid = addPath(QPolygonF({{50, 50}, {150, 50}, {150, 150}, {50, 150}}), true);
+        pd->commit(QStringLiteral("path"));
+        pd->clearSelection();
+        appState().setTool(Tool::Subselect);
+
+        // 1) an anchor of an unselected path is grabbed at once: only that anchor moves
+        drag(cv, {150, 50}, {173, 37});
+        {
+            const VObject &p = *pd->find(pid);
+            QCOMPARE(pd->selection, QSet<quint64>({pid}));
+            QCOMPARE(p.points.size(), 4);
+            QVERIFY2(near(p.points[1], {173, 37}), "the grabbed anchor did not follow the pointer");
+            QCOMPARE(p.points[0], QPointF(50, 50));
+            QCOMPARE(p.points[2], QPointF(150, 150));
+            QCOMPARE(p.points[3], QPointF(50, 150));
+            QCOMPARE(label(), QStringLiteral("Edit Points"));
+            QCOMPARE(cv->selectedNodes(), QVector<int>({1}));
+        }
+        // a click on an anchor selects it without moving anything
+        const int histBefore = pd->historyIndex();
+        click(cv, {150, 150});
+        QCOMPARE(cv->selectedNodes(), QVector<int>({2}));
+        QCOMPARE(pd->historyIndex(), histBefore);
+
+        // 2) marquee selects the anchors inside it; dragging one moves all selected anchors
+        drag(cv, {30, 30}, {70, 170});
+        QCOMPARE(pd->selection, QSet<quint64>({pid}));
+        QCOMPARE(cv->selectedNodes(), QVector<int>({0, 3}));
+        drag(cv, {50, 50}, {43, 61});
+        {
+            const VObject &p = *pd->find(pid);
+            QVERIFY(near(p.points[0], {43, 61}));
+            QVERIFY(near(p.points[3], {43, 161}));
+            QVERIFY(near(p.points[1], {173, 37}));
+            QCOMPARE(p.points[2], QPointF(150, 150));
+        }
+        // Shift-click toggles single anchors
+        drag(cv, {150, 150}, {150, 150}, 0, Qt::ShiftModifier);
+        QCOMPARE(cv->selectedNodes(), QVector<int>({0, 2, 3}));
+        drag(cv, p0(pd, pid), p0(pd, pid), 0, Qt::ShiftModifier);
+        QCOMPARE(cv->selectedNodes(), QVector<int>({2, 3}));
+
+        // 3) Delete / Backspace / Edit > Clear remove the selected anchors, not the path
+        cv->setSelectedNodes(pid, {2});
+        cv->setFocus();
+        QTest::keyClick(cv, Qt::Key_Delete);
+        QVERIFY(pd->find(pid));
+        QCOMPARE(pd->find(pid)->points.size(), 3);
+        QCOMPARE(label(), QStringLiteral("Delete Points"));
+        QVERIFY(near(pd->find(pid)->points[2], {43, 161}));
+        pd->undo();
+        QCOMPARE(pd->find(pid)->points.size(), 4);
+        cv->setSelectedNodes(pid, {0});
+        QTest::keyClick(cv, Qt::Key_Backspace);
+        QCOMPARE(pd->find(pid)->points.size(), 3);
+        pd->undo();
+        cv->setSelectedNodes(pid, {1, 2});
+        w->action(QStringLiteral("edit.clear"))->trigger();
+        QVERIFY(pd->find(pid));
+        QCOMPARE(pd->find(pid)->points.size(), 2);
+        pd->undo();
+        QCOMPARE(pd->find(pid)->points.size(), 4);
+        // no anchors selected: Clear still deletes the whole object
+        cv->setSelectedNodes(pid, {});
+        w->action(QStringLiteral("edit.clear"))->trigger();
+        QVERIFY(!pd->find(pid));
+        pd->undo();
+        QVERIFY(pd->find(pid));
+
+        // 4) corner <-> smooth: double-click an anchor, the Alter Path commands, Alt-click
+        pd->setSelection({pid});
+        dclick(pd->find(pid)->points[2]);
+        QVERIFY(paths::isSmoothPoint(*pd->find(pid), 2));
+        QCOMPARE(cv->selectedNodes(), QVector<int>({2}));
+        w->action(QStringLiteral("path.cornerpoints"))->trigger();
+        QVERIFY(!paths::isSmoothPoint(*pd->find(pid), 2));
+        QCOMPARE(label(), QStringLiteral("Corner Points"));
+        w->action(QStringLiteral("path.smoothpoints"))->trigger();
+        QVERIFY(paths::isSmoothPoint(*pd->find(pid), 2));
+        drag(cv, pd->find(pid)->points[2], pd->find(pid)->points[2], 0, Qt::AltModifier);
+        QVERIFY(!paths::isSmoothPoint(*pd->find(pid), 2));
+        // a selected anchor's handle drags the curve
+        w->action(QStringLiteral("path.smoothpoints"))->trigger();
+        cv->setSelectedNodes(pid, {2});
+        {
+            const QPointF h = pd->find(pid)->hOut[2];
+            drag(cv, h, h + QPointF(0, 20));
+            QVERIFY(near(pd->find(pid)->hOut[2], h + QPointF(0, 20)));
+            QCOMPARE(pd->find(pid)->points[2], QPointF(150, 150));
+        }
+
+        // 5) adding anchors: double-click / Alt-click a segment (Subselection), Pen click a segment;
+        //    Pen click a corner anchor deletes it
+        {
+            const int n = pd->find(pid)->points.size();
+            const QPointF mid = (pd->find(pid)->points[3] + pd->find(pid)->points[0]) / 2;   // the closing segment
+            dclick(mid);
+            QCOMPARE(pd->find(pid)->points.size(), n + 1);
+            QCOMPARE(label(), QStringLiteral("Add Point"));
+            QVERIFY(near(pd->find(pid)->points[cv->selectedNodes().value(0)], mid));
+            pd->undo();
+            drag(cv, mid, mid, 0, Qt::AltModifier);
+            QCOMPARE(pd->find(pid)->points.size(), n + 1);
+            pd->undo();
+            appState().setTool(Tool::Pen);
+            pd->setSelection({pid});
+            click(cv, mid);
+            QCOMPARE(pd->find(pid)->points.size(), n + 1);
+            QCOMPARE(label(), QStringLiteral("Add Point"));
+            QCOMPARE(countObjects(pd), 1);
+            click(cv, pd->find(pid)->points[0]);   // a corner
+            QCOMPARE(pd->find(pid)->points.size(), n);
+            QCOMPARE(label(), QStringLiteral("Delete Points"));
+            appState().setTool(Tool::Subselect);
+        }
+
+        // 6) a rectangle (rotated) shows its anchors; dragging one makes it a path
+        VObject r;
+        r.type = ObjType::Rect;
+        r.rect = QRectF(200, 60, 60, 40);
+        r.xform = QTransform().translate(230, 80).rotate(30).translate(-230, -80);
+        r.fill = Qt::blue;
+        r.id = pd->newId();
+        pd->addObject(r, 0, false);
+        pd->commit(QStringLiteral("rect"));
+        pd->setSelection({r.id});
+        {
+            const QPointF corner = r.xform.map(QPointF(260, 100));
+            drag(cv, corner, corner + QPointF(9, 7));
+            const VObject &rp = *pd->find(r.id);
+            QCOMPARE(rp.type, ObjType::Path);
+            QVERIFY(!rp.hasXform());
+            int moved = 0, kept = 0;
+            for (const QPointF &q : rp.points) {
+                if (near(q, corner + QPointF(9, 7))) ++moved;
+                for (const QPointF &c : {QPointF(200, 60), QPointF(260, 60), QPointF(200, 100)})
+                    if (near(q, r.xform.map(c))) ++kept;
+            }
+            QCOMPARE(moved, 1);
+            QCOMPARE(kept, 3);
+        }
+
+        // 7) group members: Pointer selects the group, Subselection grabs a member's anchor
+        pd->setSelection({pid, r.id});
+        w->action(QStringLiteral("modify.group"))->trigger();
+        const quint64 gid = *pd->selection.begin();
+        QCOMPARE(pd->find(gid)->type, ObjType::Group);
+        {
+            const QPointF a = pd->find(pid)->points[1];
+            const QPolygonF before = pd->find(r.id)->points;
+            drag(cv, a, a + QPointF(-11, 6));
+            QCOMPARE(pd->selection, QSet<quint64>({pid}));
+            QVERIFY(near(pd->find(pid)->points[1], a + QPointF(-11, 6)));
+            QCOMPARE(pd->find(r.id)->points, before);
+            QCOMPARE(pd->find(gid)->children.size(), 2);
+        }
+        // Combine Path on group members leaves no stray copies behind
+        pd->setSelection({pid, r.id});
+        w->action(QStringLiteral("path.union"))->trigger();
+        QCOMPARE(label(), QStringLiteral("Union"));
+        QCOMPARE(countObjects(pd), 1);
+        QVERIFY(pd->find(r.id) == nullptr || pd->find(pid) == nullptr);
+        pd->undo();
+        pd->undo();   // ungrouped again
+
+        // 8) Join two open paths: one path through their nearest ends; Close / Open Path
+        const quint64 a1 = addPath(QPolygonF({{20, 180}, {80, 170}}), false);
+        const quint64 a2 = addPath(QPolygonF({{140, 185}, {80, 170}}), false);
+        pd->commit(QStringLiteral("open paths"));
+        pd->setSelection({a1, a2});
+        w->action(QStringLiteral("path.join"))->trigger();
+        {
+            QCOMPARE(pd->selection.size(), 1);
+            const VObject &j = *pd->find(*pd->selection.begin());
+            QCOMPARE(j.contourCount(), 1);
+            QVERIFY(!j.closed);
+            QCOMPARE(j.points.size(), 3);   // the shared end became one anchor
+            QVERIFY(near(j.points[1], {80, 170}));
+        }
+        const quint64 jid = *pd->selection.begin();
+        QVERIFY(w->action(QStringLiteral("path.close"))->isEnabled());
+        w->action(QStringLiteral("path.close"))->trigger();
+        QVERIFY(pd->find(jid)->closed);
+        QCOMPARE(label(), QStringLiteral("Close Path"));
+        cv->setSelectedNodes(jid, {1});
+        w->action(QStringLiteral("path.open"))->trigger();
+        {
+            const VObject &o = *pd->find(jid);
+            QVERIFY(!o.closed);
+            QCOMPARE(o.points.size(), 4);
+            QVERIFY(near(o.points.first(), {80, 170}));
+            QVERIFY(near(o.points.last(), {80, 170}));
+        }
+        pd->markClean();
         w->action(QStringLiteral("file.close"))->trigger();
         appState().setTool(Tool::Pointer);
     }
@@ -3965,23 +4208,26 @@ private slots:
         sd->commit(QStringLiteral("rect"));
         sd->setSelection({r.id});
         const int hist = sd->historyIndex();
-        // a click only selects; a double-click applies
+        // a plain click selects and applies (as in Fireworks); Ctrl/Shift-click only selects
         const int gold = sp->indexOf(QStringLiteral("Gold"));
         QVERIFY(gold >= 0);
         click(gold);
         QCOMPARE(sp->selectedRows(), QList<int>{gold});
-        QCOMPARE(sd->historyIndex(), hist);
+        QCOMPARE(sd->historyIndex(), hist + 1);
+        QCOMPARE(sd->history()[sd->historyIndex()].label, QStringLiteral("Apply Style"));
+        sd->undo();
+        QCOMPARE(sd->find(r.id)->fill, r.fill);
         QVERIFY(del->isEnabled());
         QVERIFY(list->item(gold)->toolTip().contains(QStringLiteral("Gold")));
-        QVERIFY(list->item(gold)->toolTip().contains(QStringLiteral("Double-click")));
+        QVERIFY(list->item(gold)->toolTip().contains(QStringLiteral("Click to apply")));
         dclick(gold);
         QCOMPARE(sd->history()[sd->historyIndex()].label, QStringLiteral("Apply Style"));
         QVERIFY(sd->find(r.id)->fill != r.fill);
         // Enter applies the current style too
         const int chrome = sp->indexOf(QStringLiteral("Chrome"));
+        const QColor goldFill = sd->find(r.id)->fill;
         click(chrome);
         list->setFocus();
-        const QColor goldFill = sd->find(r.id)->fill;
         QTest::keyClick(list, Qt::Key_Return);
         QVERIFY(sd->find(r.id)->fill != goldFill || sd->find(r.id)->fillKind != FillKind::Solid);
 
@@ -4099,6 +4345,296 @@ private slots:
         QCOMPARE(sp->styles().size(), nb + users);
 
         sd->markClean();
+        w->action(QStringLiteral("file.close"))->trigger();
+        qunsetenv("XDG_CONFIG_HOME");
+        sp->reload();
+    }
+    // Styles audit: custom styles, multi-object apply + undo, edit/redefine, categories, persistence
+    // Drag-reorder while a category filter is on: each visible row keeps pointing at its own
+    // m_styles entry (the positions the category's styles occupy), so the next click, rename,
+    // delete or drag acts on the style shown in that row.
+    void stylesFilteredDragReorder() {
+        QTemporaryDir cfg;
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        qApp->setProperty("lw_testing", true);
+        auto *sp = w->findChild<StylesPanel *>();
+        QVERIFY(sp);
+        sp->reload();
+        sp->setCategoryFilter(QString());
+        auto *list = sp->findChild<QListWidget *>(QStringLiteral("stylesList"));
+        QVERIFY(list);
+        // interleave: put some Built-in styles into "DragCat" so the visible rows are not 0..n-1
+        const QStringList picked{sp->styles()[1].name, sp->styles()[3].name, sp->styles()[4].name, sp->styles()[7].name};
+        for (const QString &n : picked) QVERIFY(sp->setStyleCategory({sp->indexOf(n)}, QStringLiteral("DragCat")) >= 0);
+        sp->setCategoryFilter(QStringLiteral("DragCat"));
+        QCOMPARE(list->count(), 4);
+        auto names = [&] { QStringList o; for (const Style &s : sp->styles()) o << s.name; return o; };
+        auto rowNames = [&] { QStringList o; for (int r = 0; r < list->count(); ++r) o << list->item(r)->data(Qt::UserRole).toString(); return o; };
+        auto idxOfRow = [&](int r) { return list->item(r)->data(Qt::UserRole + 1).toInt(); };
+        auto mappingOk = [&] {
+            for (int r = 0; r < list->count(); ++r) {
+                const int i = idxOfRow(r);
+                if (i < 0 || i >= sp->styles().size() || sp->styles()[i].name != list->item(r)->data(Qt::UserRole).toString()) return false;
+            }
+            return true;
+        };
+        auto settleMoves = [] {
+            QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+            QCoreApplication::processEvents();
+        };
+        QVERIFY(mappingOk());
+        const QStringList before = names();
+        QList<int> places;
+        for (int i = 0; i < before.size(); ++i) if (picked.contains(before[i])) places << i;
+        QCOMPARE(places.size(), 4);
+        QCOMPARE(rowNames(), picked);
+
+        // drag row 0 to the end (destination index 4 in Qt's move semantics)
+        QVERIFY(list->model()->moveRow(QModelIndex(), 0, QModelIndex(), 4));
+        settleMoves();
+        QStringList expectRows{picked[1], picked[2], picked[3], picked[0]};
+        QCOMPARE(rowNames(), expectRows);
+        // library: the category's positions now hold the rows in their new order; others untouched
+        for (int r = 0; r < 4; ++r) QCOMPARE(sp->styles()[places[r]].name, expectRows[r]);
+        for (int i = 0; i < before.size(); ++i) if (!places.contains(i)) QCOMPARE(sp->styles()[i].name, before[i]);
+        QVERIFY2(mappingOk(), "rows point at the wrong styles after a filtered drag-reorder");
+        for (int r = 0; r < 4; ++r) QCOMPARE(idxOfRow(r), places[r]);
+
+        // a second drag works (it used to be a silent no-op)
+        QVERIFY(list->model()->moveRow(QModelIndex(), 3, QModelIndex(), 0));
+        settleMoves();
+        expectRows = picked;
+        QCOMPARE(rowNames(), expectRows);
+        for (int r = 0; r < 4; ++r) QCOMPARE(sp->styles()[places[r]].name, expectRows[r]);
+        QVERIFY2(mappingOk(), "rows point at the wrong styles after a second filtered drag-reorder");
+
+        // renaming row 2 renames the style shown in row 2
+        QVERIFY(sp->renameStyle(idxOfRow(2), QStringLiteral("Drag Renamed")));
+        QCOMPARE(sp->styles()[places[2]].name, QStringLiteral("Drag Renamed"));
+        QCOMPARE(rowNames()[2], QStringLiteral("Drag Renamed"));
+        QVERIFY(mappingOk());
+
+        // deleting row 1 deletes the style shown in row 1
+        const QString gone = rowNames()[1];
+        QCOMPARE(sp->deleteStyles({idxOfRow(1)}), 1);
+        QCOMPARE(sp->indexOf(gone), -1);
+        QCOMPARE(list->count(), 3);
+        QVERIFY(mappingOk());
+
+        sp->setCategoryFilter(QString());
+        sp->reload();
+    }
+
+    void stylesAudit() {
+        QTemporaryDir cfg;
+        qputenv("XDG_CONFIG_HOME", cfg.path().toUtf8());
+        qApp->setProperty("lw_testing", true);
+        auto *sp = w->findChild<StylesPanel *>();
+        QVERIFY(sp);
+        sp->reload();
+        auto *list = sp->findChild<QListWidget *>(QStringLiteral("stylesList"));
+        auto *cat = sp->findChild<QComboBox *>(QStringLiteral("stylesCategory"));
+        QVERIFY(list && cat);
+        QCOMPARE(cat->itemText(0), QStringLiteral("All"));
+        for (const char *c : {"Built-in", "Custom", "Chrome", "Plastic", "Glass", "Text"})
+            QVERIFY2(cat->findText(QString::fromLatin1(c)) >= 0, c);
+        QCOMPARE(sp->categoryFilter(), QString());
+
+        DocumentView *v = w->addDocument(Document::createNew(300, 200, Qt::white));
+        Document *d = v->doc();
+        QTest::qWait(30);
+        auto mk = [&](const QRectF &r, ObjType t = ObjType::Rect) {
+            VObject o;
+            o.type = t;
+            o.rect = r;
+            o.id = d->newId();
+            d->addObject(o, 0, false);
+            return o.id;
+        };
+        const quint64 a = mk(QRectF(10, 10, 60, 40));
+        const quint64 b = mk(QRectF(90, 10, 60, 40), ObjType::Ellipse);
+        const quint64 c = mk(QRectF(170, 10, 60, 40));
+        d->commit(QStringLiteral("rects"));
+
+        // a source object: gradient fill, stroke with width and position, shadow, opacity, blend
+        {
+            VObject *o = d->find(a);
+            fills::setFillKind(*o, FillKind::Linear);
+            o->gradient = fills::gradientPreset(QStringLiteral("Spectrum"));
+            o->strokeOn = true;
+            o->stroke = QColor(20, 200, 40);
+            o->strokeWidth = 4;
+            o->strokeAlign = 2;
+            o->effects << LiveEffect::make(EffectType::DropShadow);
+            o->opacity = 60;
+            o->blend = BlendMode::Multiply;
+            d->commit(QStringLiteral("style source"));
+        }
+        d->setSelection({a});
+        QVERIFY(sp->addStyle(QStringLiteral("Audit Style"), true, true, true, false, true, QStringLiteral("Mine")));
+        const int ai = sp->indexOf(QStringLiteral("Audit Style"));
+        QVERIFY(ai >= 0);
+        {
+            const Style &st = sp->styles()[ai];
+            QCOMPARE(st.attrs.fillKind, FillKind::Linear);
+            QCOMPARE(st.attrs.gradient.size(), fills::gradientPreset(QStringLiteral("Spectrum")).size());
+            QCOMPARE(st.attrs.strokeWidth, 4.0);
+            QCOMPARE(st.attrs.strokeAlign, 2);
+            QCOMPARE(st.attrs.effects.size(), 1);
+            QVERIFY(st.hasOpacityBlend);
+            QCOMPARE(st.attrs.opacity, 60);
+            QCOMPARE(int(st.attrs.blend), int(BlendMode::Multiply));
+            QCOMPARE(styles::categoryOf(st), QStringLiteral("Mine"));
+        }
+        QVERIFY(cat->findText(QStringLiteral("Mine")) >= 0);
+
+        // apply to several selected objects: all change, one undo step restores all
+        d->setSelection({b, c});
+        const int h0 = d->historyIndex();
+        QVERIFY(sp->applyStyle(ai));
+        QCOMPARE(d->historyIndex(), h0 + 1);
+        for (quint64 id : {b, c}) {
+            const VObject *o = d->find(id);
+            QCOMPARE(o->fillKind, FillKind::Linear);
+            QCOMPARE(o->stroke, QColor(20, 200, 40));
+            QCOMPARE(o->strokeWidth, 4.0);
+            QCOMPARE(o->strokeAlign, 2);
+            QCOMPARE(o->effects.size(), 1);
+            QCOMPARE(o->opacity, 60);
+            QCOMPARE(int(o->blend), int(BlendMode::Multiply));
+        }
+        QCOMPARE(d->find(a)->fillKind, FillKind::Linear);
+        d->undo();
+        QCOMPARE(d->historyIndex(), h0);
+        QCOMPARE(d->find(b)->effects.size(), 0);
+        QCOMPARE(d->find(c)->opacity, 100);
+        QCOMPARE(d->find(c)->fillKind, FillKind::Solid);
+        d->redo();
+        QCOMPARE(d->find(c)->opacity, 60);
+
+        // a selected group: its members get the style, as one undo step
+        d->undo();
+        d->setSelection({b, c});
+        w->action(QStringLiteral("modify.group"))->trigger();
+        {
+            VObject *g = d->singleSelected();
+            QVERIFY(g && g->type == ObjType::Group);
+            const int hg = d->historyIndex();
+            QVERIFY(sp->applyStyle(sp->indexOf(QStringLiteral("Audit Style"))));
+            QCOMPARE(d->historyIndex(), hg + 1);
+            g = d->singleSelected();
+            QVERIFY(g && g->children.size() == 2);
+            for (const VObject &ch : g->children) {
+                QCOMPARE(ch.strokeWidth, 4.0);
+                QCOMPARE(ch.effects.size(), 1);
+                QCOMPARE(ch.opacity, 60);
+            }
+            d->undo();
+            d->undo();
+            QVERIFY(d->find(b) && d->find(b)->effects.isEmpty());
+        }
+
+        // category filter
+        sp->setCategoryFilter(QStringLiteral("Mine"));
+        QCOMPARE(sp->visibleCount(), 1);
+        QCOMPARE(list->count(), 1);
+        sp->setCategoryFilter(QStringLiteral("Text"));
+        QCOMPARE(sp->visibleCount(), 4);
+        sp->setCategoryFilter(QString());
+        QCOMPARE(sp->visibleCount(), sp->styles().size());
+
+        // categories: create, assign, rename, delete
+        QVERIFY(sp->addCategory(QStringLiteral("Buttons")));
+        QVERIFY(!sp->addCategory(QStringLiteral("buttons")));
+        const int chrome = sp->indexOf(QStringLiteral("Chrome"));
+        QVERIFY(chrome >= 0);
+        sp->setStyleCategory({chrome}, QStringLiteral("Buttons"));
+        QCOMPARE(styles::categoryOf(sp->styles()[chrome]), QStringLiteral("Buttons"));
+        QVERIFY(sp->renameCategory(QStringLiteral("Buttons"), QStringLiteral("UI Buttons")));
+        QCOMPARE(styles::categoryOf(sp->styles()[chrome]), QStringLiteral("UI Buttons"));
+        QVERIFY(!sp->renameCategory(QStringLiteral("UI Buttons"), QStringLiteral("Mine")));
+
+        // edit: rename, recategorise, drop the stroke from the style
+        QVERIFY(sp->editStyle(ai, QStringLiteral("Audit Edited"), QStringLiteral("UI Buttons"), true, false, true, false, true, false));
+        const int ei = sp->indexOf(QStringLiteral("Audit Edited"));
+        QVERIFY(ei >= 0);
+        QCOMPARE(sp->indexOf(QStringLiteral("Audit Style")), -1);
+        QCOMPARE(styles::categoryOf(sp->styles()[ei]), QStringLiteral("UI Buttons"));
+        QVERIFY(!sp->styles()[ei].hasStroke);
+        QVERIFY(!sp->editStyle(ei, QStringLiteral("Chrome"), QString(), true, true, true, false, false, false));   // duplicate name refused
+
+        // redefine from the selection
+        {
+            VObject *o = d->find(a);
+            o->fillKind = FillKind::Solid;
+            o->fill = QColor(250, 10, 10);
+            o->effects.clear();
+            d->commit(QStringLiteral("change source"));
+        }
+        d->setSelection({a});
+        QVERIFY(sp->updateStyleFromSelection(ei));
+        QCOMPARE(sp->styles()[ei].attrs.fill, QColor(250, 10, 10));
+        QCOMPARE(sp->styles()[ei].attrs.fillKind, FillKind::Solid);
+        QVERIFY(sp->styles()[ei].attrs.effects.isEmpty());
+        QVERIFY(!sp->styles()[ei].hasStroke);
+
+        // duplicate keeps the category; delete category sends styles back to Custom / Built-in
+        QVERIFY(sp->duplicateStyle(ei));
+        QVERIFY(sp->indexOf(QStringLiteral("Audit Edited copy")) >= 0);
+        QCOMPARE(styles::categoryOf(sp->styles()[sp->indexOf(QStringLiteral("Audit Edited copy"))]), QStringLiteral("UI Buttons"));
+        QVERIFY(sp->deleteCategory(QStringLiteral("UI Buttons")));
+        QCOMPARE(styles::categoryOf(sp->styles()[sp->indexOf(QStringLiteral("Chrome"))]), QStringLiteral("Built-in"));
+        QCOMPARE(styles::categoryOf(sp->styles()[sp->indexOf(QStringLiteral("Audit Edited"))]), QStringLiteral("Custom"));
+        QVERIFY(!sp->categories().contains(QStringLiteral("UI Buttons")));
+
+        // persistence: reload from disk (as after a restart) keeps styles, flags and categories
+        QVERIFY(sp->addCategory(QStringLiteral("Empty One")));
+        sp->setStyleCategory({sp->indexOf(QStringLiteral("Audit Edited"))}, QStringLiteral("Mine"));
+        sp->reload();
+        const int ri = sp->indexOf(QStringLiteral("Audit Edited"));
+        QVERIFY(ri >= 0);
+        QCOMPARE(styles::categoryOf(sp->styles()[ri]), QStringLiteral("Mine"));
+        QVERIFY(sp->styles()[ri].hasOpacityBlend);
+        QVERIFY(!sp->styles()[ri].hasStroke);
+        QCOMPARE(sp->styles()[ri].attrs.fill, QColor(250, 10, 10));
+        QVERIFY(sp->categories().contains(QStringLiteral("Empty One")));
+        QVERIFY(styles::loadCategories().contains(QStringLiteral("Empty One")));
+
+        // across documents: the library is per user, not per document
+        DocumentView *v2 = w->addDocument(Document::createNew(120, 90, Qt::white));
+        Document *d2 = v2->doc();
+        QTest::qWait(30);
+        VObject o2;
+        o2.type = ObjType::Rect;
+        o2.rect = QRectF(5, 5, 50, 30);
+        o2.id = d2->newId();
+        d2->addObject(o2, 0, true);
+        d2->commit(QStringLiteral("rect"));
+        QVERIFY(sp->applyStyle(ri));
+        QCOMPARE(d2->find(o2.id)->fill, QColor(250, 10, 10));
+        QCOMPARE(d2->find(o2.id)->opacity, 60);
+        d2->undo();
+        QCOMPARE(d2->find(o2.id)->opacity, 100);
+
+        // custom pattern image survives saving and loading
+        {
+            VObject p;
+            p.type = ObjType::Rect;
+            p.fillKind = FillKind::Pattern;
+            p.pattern = QStringLiteral("Custom");
+            p.patternImage = QImage(4, 4, QImage::Format_ARGB32_Premultiplied);
+            p.patternImage.fill(QColor(1, 2, 3));
+            Style ps = Style::fromObject(p, QStringLiteral("Pattern"));
+            Style back;
+            QVERIFY(styles::fromJson(styles::toJson(ps), back));
+            QCOMPARE(back.attrs.patternImage.size(), QSize(4, 4));
+            QCOMPARE(back.attrs.patternImage.pixelColor(1, 1), QColor(1, 2, 3));
+        }
+
+        d2->markClean();
+        w->action(QStringLiteral("file.close"))->trigger();
+        d->markClean();
         w->action(QStringLiteral("file.close"))->trigger();
         qunsetenv("XDG_CONFIG_HOME");
         sp->reload();
@@ -5939,7 +6475,7 @@ private slots:
                 p.gen = gen;
                 p.seed = 5;
                 dlg->setParams(p);
-                dlg->accept();
+                static_cast<QDialog *>(dlg)->accept();
             });
         };
         // Texture > Procedural...
@@ -6312,7 +6848,7 @@ private slots:
                 QVERIFY(dlg);
                 QTRY_VERIFY_WITH_TIMEOUT(dlg->sizeFromClipboard(), 3000);
                 seen = true;
-                dlg->accept();
+                static_cast<QDialog *>(dlg)->accept();
             });
             w->action(QStringLiteral("file.new"))->trigger();
             QVERIFY(seen);
@@ -6327,7 +6863,7 @@ private slots:
         cb->clear();
         {   // and with nothing on it, the default size
             QTimer::singleShot(50, [&] {
-                if (auto *dlg = qobject_cast<NewDocumentDialog *>(QApplication::activeModalWidget())) dlg->accept();
+                if (auto *dlg = qobject_cast<NewDocumentDialog *>(QApplication::activeModalWidget())) static_cast<QDialog *>(dlg)->accept();
             });
             w->action(QStringLiteral("file.new"))->trigger();
             QCOMPARE(w->currentDoc()->s.width, 660);
@@ -7059,7 +7595,7 @@ private slots:
             emit to->colorPicked(QColor(250, 200, 0));
             QCoreApplication::processEvents();
             ok = QColor(k.d->find(b.id)->image.pixel(75, 30)) == QColor(250, 200, 0);   // live preview
-            dlg->accept();
+            static_cast<QDialog *>(dlg)->accept();
         });
         w->action(QStringLiteral("filter.replacecolor"))->trigger();
         QVERIFY(ok);
@@ -7218,6 +7754,690 @@ private slots:
         appState().setTool(Tool::Pointer);
     }
 
+
+    // Welcome screen: lists the themes, previews a theme live, saves the choice and records that it
+    // was shown; automatic only on a first run (never for --screenshot, offscreen or startup traces),
+    // while --welcome always forces it.
+    void welcomeScreen() {
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, cfg.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, cfg.path());
+        { QSettings st; st.clear(); st.sync(); }
+        const Prefs keep = appState().prefs;
+        appState().setPrefs(Prefs());
+        const QString defaultTheme = appState().prefs.theme;
+
+        // first run: nothing stored yet
+        QVERIFY(!WelcomeDialog::wasShown());
+        QVERIFY(WelcomeDialog::shouldShow(false, false, false, QStringLiteral("xcb")));
+        // automated / headless launches never pop it up automatically, but --welcome forces it
+        QVERIFY(!WelcomeDialog::shouldShow(false, true, false, QStringLiteral("xcb")));
+        QVERIFY(!WelcomeDialog::shouldShow(false, false, true, QStringLiteral("xcb")));
+        QVERIFY(!WelcomeDialog::shouldShow(false, false, false, QStringLiteral("offscreen")));
+
+        // open the dialog (first run) and pick another theme: the app previews it live
+        QString other;
+        for (const theme::Info &i : theme::list()) if (i.id != defaultTheme) { other = i.id; break; }
+        QVERIFY(!other.isEmpty());
+        bool listed = false, applied = false, hasIcon = false;
+        QTimer::singleShot(0, this, [&] {
+            auto *dlg = qobject_cast<WelcomeDialog *>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            auto *combo = dlg->findChild<QComboBox *>(QStringLiteral("welcomeTheme"));
+            int builtins = 0;
+            for (const theme::Info &i : theme::list()) if (combo && combo->findData(i.id) >= 0) ++builtins;
+            listed = combo && builtins == theme::list().size() && combo->currentData().toString() == defaultTheme;
+            auto *icon = dlg->findChild<QLabel *>(QStringLiteral("welcomeIcon"));
+            hasIcon = icon && !icon->pixmap().isNull();
+            if (combo) combo->setCurrentIndex(combo->findData(other));
+            applied = appState().prefs.theme == other && theme::current() == theme::resolve(other, false);
+            if (auto *cont = dlg->findChild<QPushButton *>(QStringLiteral("welcomeContinue"))) cont->click();
+            else static_cast<QDialog *>(dlg)->accept();
+        });
+        WelcomeDialog::run(w, true);
+        QVERIFY(listed);
+        QVERIFY(hasIcon);
+        QVERIFY(applied);
+        QCOMPARE(appState().prefs.theme, other);
+        QVERIFY(WelcomeDialog::wasShown());
+        QCOMPARE(QSettings().value(QStringLiteral("prefs/theme")).toString(), other);
+        // second launch: no automatic welcome any more
+        QVERIFY(!WelcomeDialog::isFirstRun());
+        QVERIFY(!WelcomeDialog::shouldShow(false, false, false, QStringLiteral("xcb")));
+        // --welcome forces it regardless
+        QVERIFY(WelcomeDialog::shouldShow(true, false, false, QStringLiteral("offscreen")));
+        QVERIFY(WelcomeDialog::shouldShow(true, true, true, QStringLiteral("offscreen")));
+
+        // --welcome: Cancel restores the settings from before the dialog
+        QTimer::singleShot(0, this, [&] {
+            auto *dlg = qobject_cast<WelcomeDialog *>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            auto *combo = dlg->findChild<QComboBox *>(QStringLiteral("welcomeTheme"));
+            if (combo) combo->setCurrentIndex(combo->findData(defaultTheme));
+            if (auto *cancel = dlg->findChild<QPushButton *>(QStringLiteral("welcomeCancel"))) cancel->click();
+            else static_cast<QDialog *>(dlg)->reject();
+        });
+        WelcomeDialog::run(w, false);
+        QCOMPARE(appState().prefs.theme, other);
+
+        // --welcome: Continue keeps the new choice
+        QTimer::singleShot(0, this, [&] {
+            auto *dlg = qobject_cast<WelcomeDialog *>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            auto *combo = dlg->findChild<QComboBox *>(QStringLiteral("welcomeTheme"));
+            if (combo) combo->setCurrentIndex(combo->findData(defaultTheme));
+            if (auto *cont = dlg->findChild<QPushButton *>(QStringLiteral("welcomeContinue"))) cont->click();
+            else static_cast<QDialog *>(dlg)->accept();
+        });
+        WelcomeDialog::run(w, false);
+        QCOMPARE(appState().prefs.theme, defaultTheme);
+
+        // an existing installation (stored prefs, no welcomeShown key) is an upgrade, not a first run
+        { QSettings st; st.remove(WelcomeDialog::settingsKey()); st.setValue(QStringLiteral("prefs/theme"), defaultTheme); st.sync(); }
+        QVERIFY(!WelcomeDialog::shouldShow(false, false, false, QStringLiteral("xcb")));
+        QVERIFY(WelcomeDialog::wasShown());
+
+        { QSettings st; st.clear(); st.sync(); }
+        appState().setPrefs(keep);
+    }
+
+    // The "Custom accent color" swatch stays clickable while its box is unchecked (like the pasteboard
+    // swatch) and picking a colour ticks the box, in Preferences > Themes and on the welcome screen.
+    // While unchecked the swatch shows the resolved theme's own accent and follows theme changes.
+    void accentSwatchAutoTick() {
+        const Prefs keep = appState().prefs;
+        Prefs base;
+        base.theme = theme::defaultId();
+        base.accentOverride = false;
+        appState().setPrefs(base);
+        const QColor picked(0x20, 0xC0, 0x60);
+
+        // Preferences > Themes
+        {
+            PreferencesDialog d;
+            d.setPrefs(appState().prefs);
+            auto *acc = d.findChild<ColorButton *>(QStringLiteral("prefAccentColor"));
+            auto *ov = d.findChild<QCheckBox *>(QStringLiteral("prefAccentOverride"));
+            auto *combo = d.findChild<QComboBox *>(QStringLiteral("prefTheme"));
+            QVERIFY(acc && ov && combo);
+            QVERIFY(!ov->isChecked());
+            QVERIFY(acc->isEnabled());
+            QCOMPARE(acc->color(), theme::accent(theme::defaultId()));
+            combo->setCurrentIndex(combo->findData(QStringLiteral("midnight")));
+            QCOMPARE(acc->color(), theme::accent(QStringLiteral("midnight")));   // follows the theme while unchecked
+            QVERIFY(!d.prefs().accentOverride);
+            acc->setColor(picked);
+            emit acc->colorPicked(picked);
+            QVERIFY(ov->isChecked());
+            QVERIFY(acc->isEnabled());
+            QVERIFY(d.prefs().accentOverride);
+            QCOMPARE(d.prefs().accentColor, picked);
+            combo->setCurrentIndex(combo->findData(QStringLiteral("nord")));
+            QCOMPARE(acc->color(), picked);                                     // custom accent kept across theme changes
+            ov->setChecked(false);
+            QVERIFY(acc->isEnabled());
+            QCOMPARE(acc->color(), theme::accent(QStringLiteral("nord")));       // back to the theme's accent
+            QVERIFY(!d.prefs().accentOverride);
+            d.reject();
+        }
+        appState().setPrefs(base);
+
+        // Welcome screen
+        {
+            WelcomeDialog w(nullptr, false);
+            auto *acc = w.findChild<ColorButton *>(QStringLiteral("welcomeAccentColor"));
+            auto *ov = w.findChild<QCheckBox *>(QStringLiteral("welcomeAccentOverride"));
+            auto *combo = w.findChild<QComboBox *>(QStringLiteral("welcomeTheme"));
+            QVERIFY(acc && ov && combo);
+            QVERIFY(!ov->isChecked());
+            QVERIFY(acc->isEnabled());
+            QCOMPARE(acc->color(), theme::accent(theme::resolve(combo->currentData().toString(), false)));
+            combo->setCurrentIndex(combo->findData(QStringLiteral("midnight")));
+            QCOMPARE(acc->color(), theme::accent(QStringLiteral("midnight")));
+            acc->setColor(picked);
+            emit acc->colorPicked(picked);
+            QVERIFY(ov->isChecked());
+            QVERIFY(acc->isEnabled());
+            QVERIFY(appState().prefs.accentOverride);                            // live preview
+            QCOMPARE(appState().prefs.accentColor, picked);
+            ov->setChecked(false);
+            QVERIFY(acc->isEnabled());
+            QCOMPARE(acc->color(), theme::accent(QStringLiteral("midnight")));
+            QVERIFY(!appState().prefs.accentOverride);
+            static_cast<QDialog *>(&w)->reject();
+        }
+        appState().setPrefs(keep);
+    }
+
+    // Welcome screen placement: the dialog ends up centred over the main window's frame, also when
+    // the main window is moved / resized while the dialog is being placed, and a dialog moved by
+    // the window manager right after mapping is put back; once placed, a move by the user sticks.
+    void welcomeCentered() {
+        QTemporaryDir cfg;
+        QVERIFY(cfg.isValid());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, cfg.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, cfg.path());
+        const QRect keepGeom = w->geometry();
+        auto off = [](QWidget *dlg, QWidget *win) {
+            const QPoint d = dlg->frameGeometry().center(), m = win->frameGeometry().center();
+            return QPoint(d.x() - m.x(), d.y() - m.y());
+        };
+        auto nearCentre = [](const QPoint &o) { return std::abs(o.x()) <= 2 && std::abs(o.y()) <= 2; };
+        const QRect sg = QGuiApplication::primaryScreen()->availableGeometry();
+        w->resize(QSize(1100, 760).boundedTo(sg.size() - QSize(40, 60)));
+        w->move(sg.topLeft() + QPoint(20, 30));
+        QTest::qWait(20);
+
+        // 1. plain: centred once shown
+        QPoint o1(999, 999);
+        QTimer::singleShot(150, this, [&] {
+            auto *dlg = qobject_cast<WelcomeDialog *>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            o1 = off(dlg, w);
+            static_cast<QDialog *>(dlg)->accept();
+        });
+        WelcomeDialog::run(w, false);
+        QVERIFY2(nearCentre(o1), qPrintable(QStringLiteral("offset %1,%2").arg(o1.x()).arg(o1.y())));
+
+        // 2. the main window is moved and resized right after the dialog is shown
+        QPoint o2(999, 999);
+        QTimer::singleShot(30, this, [&] { w->move(sg.topLeft() + QPoint(30, 40)); w->resize(QSize(700, 680).boundedTo(sg.size() - QSize(60, 80))); });
+        QTimer::singleShot(250, this, [&] {
+            auto *dlg = qobject_cast<WelcomeDialog *>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            o2 = off(dlg, w);
+            static_cast<QDialog *>(dlg)->accept();
+        });
+        WelcomeDialog::run(w, false);
+        QVERIFY2(nearCentre(o2), qPrintable(QStringLiteral("offset %1,%2").arg(o2.x()).arg(o2.y())));
+
+        // 3. the dialog itself is moved elsewhere right after mapping (window manager placement):
+        //    put back; a later move (after the placement window) is left alone.
+        QPoint o3(999, 999), o4(999, 999);
+        QTimer::singleShot(30, this, [&] {
+            if (auto *dlg = QApplication::activeModalWidget()) dlg->move(5, 5);
+        });
+        QTimer::singleShot(250, this, [&] {
+            auto *dlg = qobject_cast<WelcomeDialog *>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            o3 = off(dlg, w);
+        });
+        QTimer::singleShot(900, this, [&] {
+            if (auto *dlg = QApplication::activeModalWidget()) dlg->move(7, 9);
+        });
+        QTimer::singleShot(1100, this, [&] {
+            auto *dlg = qobject_cast<WelcomeDialog *>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            o4 = off(dlg, w);
+            static_cast<QDialog *>(dlg)->accept();
+        });
+        WelcomeDialog::run(w, false);
+        QVERIFY2(nearCentre(o3), qPrintable(QStringLiteral("offset %1,%2").arg(o3.x()).arg(o3.y())));
+        QVERIFY2(!nearCentre(o4), "a move after the placement window should not be undone");
+
+        // 4. startup helper: opens the dialog once the main window is exposed, centred
+        QPoint o5(999, 999);
+        bool opened = false;
+        QTimer::singleShot(700, this, [&] {
+            auto *dlg = qobject_cast<WelcomeDialog *>(QApplication::activeModalWidget());
+            if (!dlg) return;
+            opened = true;
+            o5 = off(dlg, w);
+            static_cast<QDialog *>(dlg)->accept();
+        });
+        QTimer::singleShot(2500, this, [] { if (auto *m = QApplication::activeModalWidget()) m->close(); });
+        WelcomeDialog::runWhenParentPlaced(w, false);
+        QTRY_VERIFY_WITH_TIMEOUT(opened, 3000);
+        QTRY_VERIFY_WITH_TIMEOUT(!QApplication::activeModalWidget(), 3000);
+        QVERIFY2(nearCentre(o5), qPrintable(QStringLiteral("offset %1,%2").arg(o5.x()).arg(o5.y())));
+
+        w->setGeometry(keepGeom);
+    }
+
+    // Feedback 2.3 (panel docking and snapping): drag a panel header to reorder it in a stack,
+    // float it, redock it at a chosen slot, move it to a new column at the canvas edge and between
+    // dock areas; Escape cancels; minimum / maximum heights hold; the arrangement is restored
+    // after a restart and Reset Panel Layout brings back the default.
+    void panelDocking() {
+        QTemporaryDir cfg;
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, cfg.path());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, cfg.path());
+        auto titles = [](PanelStack *s) {
+            QStringList t;
+            if (s) for (CollapsiblePanel *cp : s->panels()) t << cp->title();
+            return t;
+        };
+        auto settle = [] {
+            for (int i = 0; i < 4; ++i) {
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+                QCoreApplication::processEvents();
+            }
+            QTest::qWait(10);
+        };
+        // a real header drag: press on the header, move past the drag distance, then to the target
+        auto headerDrag = [&](CollapsiblePanel *cp, const QPoint &target, const std::function<void()> &whileDragging = {}) {
+            QToolButton *h = cp->header();
+            const QPoint a(h->width() / 2, h->height() / 2);
+            sendMouse(h, QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+            sendMouse(h, QEvent::MouseMove, a + QPoint(0, QApplication::startDragDistance() + 2), Qt::NoButton, Qt::LeftButton);
+            const QPoint local = h->mapFromGlobal(target);
+            sendMouse(h, QEvent::MouseMove, local, Qt::NoButton, Qt::LeftButton);
+            if (whileDragging) whileDragging();
+            sendMouse(h, QEvent::MouseButtonRelease, local, Qt::LeftButton, Qt::NoButton);
+            settle();
+        };
+        // a point on the stack at the top edge of panel i (= insertion slot i)
+        auto slotPoint = [](PanelStack *s, int i) {
+            s->layout()->activate();
+            const QRect g = s->panels().value(i)->geometry();
+            return s->mapToGlobal(QPoint(s->width() / 2, g.top() + 2));
+        };
+
+        auto *mw = new MainWindow;
+        mw->resize(1300, 850);
+        mw->show();
+        QVERIFY(QTest::qWaitForWindowExposed(mw));
+        settle();
+        PanelDockManager *dm = mw->docking();
+        QVERIFY(dm);
+        PanelStack *main = dm->mainStack();
+        const QStringList def = titles(main);
+        QCOMPARE(def, QStringList({QStringLiteral("Optimize"), QStringLiteral("Layers"), QStringLiteral("Frames"), QStringLiteral("History"),
+                                   QStringLiteral("Align"), QStringLiteral("Styles"), QStringLiteral("Library"), QStringLiteral("Auto Shapes")}));
+        QVERIFY(dm->groupStacks().isEmpty());
+        QVERIFY(mw->action(QStringLiteral("window.resetpanels")));
+        for (CollapsiblePanel *cp : main->panels()) cp->setCollapsed(true);
+        settle();
+
+        // 1) reorder within the stack by dragging the header: Library above Layers
+        CollapsiblePanel *lib = mw->panel(QStringLiteral("Library"));
+        const int layersAt = main->indexOf(mw->panel(QStringLiteral("Layers")));
+        headerDrag(lib, slotPoint(main, layersAt), [&] {
+            QVERIFY(dm->isDragging());
+            QCOMPARE(int(dm->currentTarget().kind), int(PanelDockManager::TargetKind::Stack));
+            QCOMPARE(dm->currentTarget().stack, main);
+            QCOMPARE(dm->currentTarget().index, layersAt);
+            QVERIFY2(dm->indicator() && dm->indicator()->isVisible() && !dm->indicator()->into(), "no insertion line while dragging");
+        });
+        QVERIFY(!dm->isDragging());
+        QVERIFY2(!dm->indicator(), "the insertion line outlived the drag");
+        QCOMPARE(titles(main).indexOf(QStringLiteral("Library")), layersAt);
+        QCOMPARE(titles(main).indexOf(QStringLiteral("Layers")), layersAt + 1);
+        QVERIFY2(lib->isCollapsed(), "the drag's release also clicked the header");
+        QCOMPARE(main->handles().size(), main->panels().size() - 1);
+        // a plain click still collapses / expands
+        sendMouse(lib->header(), QEvent::MouseButtonPress, QPoint(5, 5), Qt::LeftButton, Qt::LeftButton);
+        sendMouse(lib->header(), QEvent::MouseButtonRelease, QPoint(5, 5), Qt::LeftButton, Qt::NoButton);
+        QVERIFY(!lib->isCollapsed());
+        lib->setCollapsed(true);
+        // reorder by the API (the header menu's Move Up / Down use it)
+        CollapsiblePanel *hist = mw->panel(QStringLiteral("History"));
+        QVERIFY(dm->dockPanel(hist, main, 0));
+        QCOMPARE(titles(main).first(), QStringLiteral("History"));
+        QVERIFY(!dm->dockPanel(hist, main, 1));   // slot 1 = where it already is
+        settle();
+
+        // 2) float: drag the Styles header out over the canvas
+        CollapsiblePanel *styles = mw->panel(QStringLiteral("Styles"));
+        QWidget *central = mw->centralWidget();
+        const QPoint canvasMid = central->mapToGlobal(QPoint(central->width() / 2, central->height() / 2));
+        headerDrag(styles, canvasMid, [&] {
+            QCOMPARE(int(dm->currentTarget().kind), int(PanelDockManager::TargetKind::Float));
+            QVERIFY2(dm->ghost() && dm->ghost()->isVisible(), "no floating preview while dragging out");
+        });
+        PanelStack *floatStack = dm->stackOf(styles);
+        QVERIFY(floatStack && floatStack != main);
+        QPointer<QDockWidget> floatDock = dm->dockOf(floatStack);
+        QVERIFY(floatDock && floatDock->isFloating() && floatDock->isVisible());
+        QVERIFY(floatDock->objectName().startsWith(QLatin1String("PanelGroup")));
+        QCOMPARE(floatDock->windowTitle(), QStringLiteral("Styles"));
+        QVERIFY(!titles(main).contains(QStringLiteral("Styles")));
+        QVERIFY(floatDock->width() >= PanelDockManager::kGroupMinWidth);
+        // the window fits its (collapsed) panel, and grows when the panel is expanded
+        settle();
+        const int collapsedH = floatDock->height();
+        QVERIFY2(collapsedH <= styles->headerHeight() + 80, qPrintable(QString::number(collapsedH)));
+        styles->setCollapsed(false);
+        settle();
+        QVERIFY2(floatDock->height() > collapsedH + 40, qPrintable(QString::number(floatDock->height())));
+        QVERIFY(floatStack->height() >= styles->height());
+        styles->setCollapsed(true);
+        settle();
+        QCOMPARE(floatDock->height(), collapsedH);
+        QVERIFY(styles->height() >= styles->headerHeight());
+        // dragging the only panel of a floating window again just moves that window
+        const QPoint before = floatDock->pos();
+        QVERIFY(dm->floatPanel(styles, before + QPoint(30, 20)) == floatDock.data());
+        QCOMPARE(dm->groupStacks().size(), 1);
+
+        // 3) redock at a specific slot by dragging its header back onto the stack: slot 2
+        const QString atTwo = titles(main).at(2);
+        headerDrag(styles, slotPoint(main, 2), [&] {
+            QCOMPARE(int(dm->currentTarget().kind), int(PanelDockManager::TargetKind::Stack));
+            QCOMPARE(dm->currentTarget().index, 2);
+        });
+        QCOMPARE(dm->stackOf(styles), main);
+        QCOMPARE(titles(main).at(2), QStringLiteral("Styles"));
+        QCOMPARE(titles(main).at(3), atTwo);
+        QVERIFY2(dm->groupStacks().isEmpty(), "the empty floating window was left behind");
+        QVERIFY(floatDock.isNull() || !floatDock->isVisible());
+
+        // 4) a new column at the canvas' left edge, then move another panel into it (between areas)
+        CollapsiblePanel *frames = mw->panel(QStringLiteral("Frames"));
+        const QPoint leftEdge = central->mapToGlobal(QPoint(10, central->height() / 2));
+        headerDrag(frames, leftEdge, [&] {
+            QCOMPARE(int(dm->currentTarget().kind), int(PanelDockManager::TargetKind::LeftEdge));
+            QVERIFY2(dm->indicator() && dm->indicator()->isVisible() && dm->indicator()->into(), "no edge highlight");
+        });
+        PanelStack *leftStack = dm->stackOf(frames);
+        QVERIFY(leftStack && leftStack != main);
+        QDockWidget *leftDock = dm->dockOf(leftStack);
+        QVERIFY(leftDock && !leftDock->isFloating());
+        QCOMPARE(mw->dockWidgetArea(leftDock), Qt::LeftDockWidgetArea);
+        settle();
+        QVERIFY(leftDock->isVisible());
+        // History from the right-hand Panels dock into the left column, above Frames
+        headerDrag(hist, slotPoint(leftStack, 0), [&] {
+            QCOMPARE(dm->currentTarget().stack, leftStack);
+            QCOMPARE(dm->currentTarget().index, 0);
+        });
+        QCOMPARE(titles(leftStack), QStringList({QStringLiteral("History"), QStringLiteral("Frames")}));
+        QVERIFY(!titles(main).contains(QStringLiteral("History")));
+        // and Frames back to the main stack (API), History stays in the left column
+        QVERIFY(dm->dockPanel(frames, main, main->panels().size()));
+        QCOMPARE(titles(leftStack), QStringList({QStringLiteral("History")}));
+        QCOMPARE(titles(main).last(), QStringLiteral("Frames"));
+
+        // 5) Escape cancels a drag: nothing moves, nothing is left on screen
+        const QStringList beforeEsc = titles(main);
+        CollapsiblePanel *align = mw->panel(QStringLiteral("Align"));
+        headerDrag(align, canvasMid, [&] {
+            QVERIFY(dm->isDragging());
+            QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
+            QApplication::sendEvent(mw, &esc);
+            QVERIFY(!dm->isDragging());
+            QVERIFY(!dm->ghost() && !dm->indicator());
+        });
+        QCOMPARE(titles(main), beforeEsc);
+        QCOMPARE(dm->groupStacks().size(), 1);
+
+        // 6) minimum and maximum heights: no crushed or runaway panels, in any stack
+        CollapsiblePanel *layers = mw->panel(QStringLiteral("Layers"));
+        layers->setCollapsed(false);
+        hist->setCollapsed(false);
+        settle();
+        QVERIFY(!main->dragBetween(layers, 0));
+        main->dragBetween(layers, -100000);
+        settle();
+        QVERIFY(main->storedHeight(layers) >= layers->headerHeight() + 48);
+        QVERIFY(layers->height() >= layers->headerHeight() + 48);
+        main->dragBetween(layers, 100000);
+        QVERIFY(main->storedHeight(layers) <= PanelStack::kMaxPanelHeight);
+        main->dragBetween(layers, -100000);
+        main->dragBetween(layers, 180);
+        settle();
+        const int layersH = main->storedHeight(layers);
+        for (PanelStack *s : dm->stacks())
+            for (CollapsiblePanel *cp : s->panels()) {
+                QVERIFY2(cp->height() >= cp->headerHeight(), qPrintable(cp->title()));
+                QVERIFY2(cp->height() <= PanelStack::kMaxPanelHeight + 50, qPrintable(cp->title()));
+            }
+        QVERIFY(leftDock->width() >= PanelDockManager::kGroupMinWidth);
+        // the layout settles: no relayout loop while idle (0.3.40's endless applyHeights())
+        {
+            struct Counter : QObject {
+                int n = 0;
+                bool eventFilter(QObject *, QEvent *e) override { if (e->type() == QEvent::LayoutRequest) ++n; return false; }
+            } counter;
+            for (PanelStack *s : dm->stacks()) s->installEventFilter(&counter);
+            QTest::qWait(300);
+            for (PanelStack *s : dm->stacks()) s->removeEventFilter(&counter);
+            QVERIFY2(counter.n <= 2, qPrintable(QStringLiteral("%1 layout requests while idle").arg(counter.n)));
+        }
+
+        // 7) persistence: float Styles again, then restart
+        QDockWidget *stylesDock = dm->floatPanel(styles, QPoint(120, 90));
+        QVERIFY(stylesDock && stylesDock->isFloating());
+        const QString stylesDockName = stylesDock->objectName();
+        const QString leftDockName = leftDock->objectName();
+        const QStringList mainOrder = titles(main);
+        settle();
+        QVERIFY(mw->close());
+        delete mw;
+        settle();
+
+        auto *mw2 = new MainWindow;
+        mw2->resize(1300, 850);
+        mw2->show();
+        QVERIFY(QTest::qWaitForWindowExposed(mw2));
+        settle();
+        PanelDockManager *dm2 = mw2->docking();
+        QCOMPARE(titles(dm2->mainStack()), mainOrder);
+        QCOMPARE(dm2->groupStacks().size(), 2);
+        PanelStack *s2 = dm2->stackOf(mw2->panel(QStringLiteral("Styles")));
+        QVERIFY(s2 && s2 != dm2->mainStack());
+        QCOMPARE(dm2->dockOf(s2)->objectName(), stylesDockName);
+        QVERIFY2(dm2->dockOf(s2)->isFloating(), "the floating Styles window came back docked");
+        QVERIFY2(dm2->dockOf(s2)->isVisible(), "the floating Styles window did not come back on screen");
+        PanelStack *h2 = dm2->stackOf(mw2->panel(QStringLiteral("History")));
+        QVERIFY(h2 && h2 != dm2->mainStack() && h2 != s2);
+        QCOMPARE(dm2->dockOf(h2)->objectName(), leftDockName);
+        QCOMPARE(mw2->dockWidgetArea(dm2->dockOf(h2)), Qt::LeftDockWidgetArea);
+        QVERIFY(!dm2->dockOf(h2)->isFloating());
+        QCOMPARE(dm2->mainStack()->storedHeight(mw2->panel(QStringLiteral("Layers"))), layersH);
+        QVERIFY(!mw2->panel(QStringLiteral("History"))->isCollapsed());
+        // Window > History reveals a panel whose window was closed
+        dm2->dockOf(h2)->close();
+        settle();
+        QVERIFY(!mw2->panel(QStringLiteral("History"))->isVisible());
+        mw2->panel(QStringLiteral("History"))->setCollapsed(true);
+        mw2->action(QStringLiteral("window.history"))->trigger();
+        settle();
+        QVERIFY(mw2->panel(QStringLiteral("History"))->isVisible());
+
+        // 8) Reset Panel Layout: the default order, no group windows, docks at their sides
+        mw2->action(QStringLiteral("window.resetpanels"))->trigger();
+        settle();
+        QCOMPARE(titles(dm2->mainStack()), def);
+        QVERIFY(dm2->groupStacks().isEmpty());
+        QCOMPARE(mw2->dockWidgetArea(mw2->findChild<QDockWidget *>(QStringLiteral("PanelsDock"))), Qt::RightDockWidgetArea);
+        QCOMPARE(mw2->dockWidgetArea(mw2->findChild<QDockWidget *>(QStringLiteral("ToolsDock"))), Qt::LeftDockWidgetArea);
+        QCOMPARE(mw2->dockWidgetArea(mw2->findChild<QDockWidget *>(QStringLiteral("PropertiesDock"))), Qt::BottomDockWidgetArea);
+        // docks only offer usable areas: the wide Property Inspector never docks at a side
+        QVERIFY(!mw2->findChild<QDockWidget *>(QStringLiteral("PropertiesDock"))->isAreaAllowed(Qt::RightDockWidgetArea));
+        QVERIFY(!mw2->findChild<QDockWidget *>(QStringLiteral("ToolsDock"))->isAreaAllowed(Qt::BottomDockWidgetArea));
+        QVERIFY(mw2->close());
+        delete mw2;
+        settle();
+    }
+
+    void layersDragToggleVisibilityAndLock() {
+        // Click-and-drag down the Layers panel eye / lock columns toggles every row crossed to the
+        // same state, as one undo step; a plain click still toggles just its row.
+        Document *nd = Document::createNew(200, 160, Qt::white);
+        for (int i = 2; i <= 4; ++i) nd->addLayer(QStringLiteral("Layer %1").arg(i));
+        for (int li = 0; li < nd->s.layers.size(); ++li) {
+            VObject o;
+            o.id = nd->newId();
+            o.type = ObjType::Rect;
+            o.rect = QRectF(10 + li * 20, 10, 30, 20);
+            o.fillOn = true; o.fill = Qt::red;
+            nd->objects(li).append(o);
+        }
+        nd->resetHistory(QStringLiteral("Setup"));
+        DocumentView *v = w->addDocument(nd);
+        Q_UNUSED(v);
+        QTest::qWait(50);
+        Document *dd = nd;
+        auto *lp = w->findChild<LayersPanel *>();
+        QVERIFY(lp);
+        auto *tree = lp->findChild<QTreeWidget *>(QStringLiteral("layersTree"));
+        QVERIFY(tree);
+        tree->setMaximumHeight(QWIDGETSIZE_MAX);
+        tree->expandAll();
+        QTest::qWait(50);
+        QCOMPARE(tree->topLevelItemCount(), 4);
+
+        // rows top to bottom: layer, its object, next layer, ...
+        QVector<QTreeWidgetItem *> rows;
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            rows << tree->topLevelItem(i);
+            for (int k = 0; k < tree->topLevelItem(i)->childCount(); ++k) rows << tree->topLevelItem(i)->child(k);
+        }
+        QCOMPARE(rows.size(), 8);
+        auto refreshRows = [&] {
+            rows.clear();
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                tree->topLevelItem(i)->setExpanded(true);
+                rows << tree->topLevelItem(i);
+                for (int k = 0; k < tree->topLevelItem(i)->childCount(); ++k) rows << tree->topLevelItem(i)->child(k);
+            }
+        };
+        auto cell = [&](QTreeWidgetItem *it, int col) {
+            const QRect r = tree->visualItemRect(it);
+            return QPoint(col * 22 + 11, r.center().y());
+        };
+        auto vis = [&] {
+            QString out;
+            for (int li = dd->s.layers.size() - 1; li >= 0; --li) {
+                out += dd->s.layers[li].visible ? 'V' : 'h';
+                for (int oi = dd->objects(li).size() - 1; oi >= 0; --oi) out += dd->objects(li)[oi].visible ? 'V' : 'h';
+            }
+            return out;
+        };
+        auto locked = [&] {
+            QString out;
+            for (int li = dd->s.layers.size() - 1; li >= 0; --li) {
+                out += dd->s.layers[li].locked ? 'L' : '.';
+                for (int oi = dd->objects(li).size() - 1; oi >= 0; --oi) out += dd->objects(li)[oi].locked ? 'L' : '.';
+            }
+            return out;
+        };
+        auto dragRows = [&](int from, int to, int col, int back = -1) {
+            // history commits rebuild the tree: collect the current row items again
+            rows.clear();
+            for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+                rows << tree->topLevelItem(i);
+                for (int k = 0; k < tree->topLevelItem(i)->childCount(); ++k) rows << tree->topLevelItem(i)->child(k);
+            }
+            QWidget *vp = tree->viewport();
+            const QPoint a = cell(rows[from], col);
+            QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, a);
+            const int step = to > from ? 1 : -1;
+            QPoint last = a;
+            for (int i = from; i != to + step; i += step) {
+                // drift sideways into the name column: the row is still followed by its y
+                last = cell(rows[i], col) + QPoint(i % 2 ? 30 : 0, 0);
+                QTest::mouseMove(vp, last);
+            }
+            if (back >= 0) {
+                const int s2 = back > to ? 1 : -1;
+                for (int i = to; i != back + s2; i += s2) {
+                    last = cell(rows[i], col);
+                    QTest::mouseMove(vp, last);
+                }
+            }
+            QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, last);
+            QTest::qWait(20);
+        };
+
+        QCOMPARE(vis(), QStringLiteral("VVVVVVVV"));
+        // drag from the top layer row down to the 3rd row (an object row): mixed layers + objects
+        int h0 = dd->historyIndex();
+        dragRows(0, 2, 0);
+        QCOMPARE(vis(), QStringLiteral("hhhVVVVV"));
+        QCOMPARE(dd->historyIndex(), h0 + 1);
+        QCOMPARE(lastLabel(dd), QStringLiteral("Hide Layers"));
+        // no reordering happened
+        QCOMPARE(tree->topLevelItem(0)->text(2), QStringLiteral("Layer 4"));
+        QCOMPARE(tree->topLevelItem(3)->text(2), QStringLiteral("Layer 1"));
+        dd->undo();
+        QCOMPARE(vis(), QStringLiteral("VVVVVVVV"));
+        dd->redo();
+        QCOMPARE(vis(), QStringLiteral("hhhVVVVV"));
+        dd->undo();
+        QCOMPARE(vis(), QStringLiteral("VVVVVVVV"));
+
+        // drag down, then back up over rows already set: nothing flips back
+        h0 = dd->historyIndex();
+        dragRows(1, 5, 0, 2);
+        QCOMPARE(vis(), QStringLiteral("VhhhhhVV"));
+        QCOMPARE(dd->historyIndex(), h0 + 1);
+        dd->undo();
+        QCOMPARE(vis(), QStringLiteral("VVVVVVVV"));
+
+        // starting on a hidden row shows everything crossed
+        dd->s.layers[3].visible = false;
+        dd->commit(QStringLiteral("Hide Layer"));
+        QCOMPARE(vis(), QStringLiteral("hVVVVVVV"));
+        h0 = dd->historyIndex();
+        dragRows(0, 3, 0);
+        QCOMPARE(vis(), QStringLiteral("VVVVVVVV"));
+        QCOMPARE(dd->historyIndex(), h0 + 1);
+
+        // lock column, same gestures
+        QCOMPARE(locked(), QStringLiteral("........"));
+        h0 = dd->historyIndex();
+        dragRows(2, 6, 1);
+        QCOMPARE(locked(), QStringLiteral("..LLLLL."));
+        QCOMPARE(locked().size(), 8);
+        QCOMPARE(dd->historyIndex(), h0 + 1);
+        dd->undo();
+        QCOMPARE(locked(), QStringLiteral("........"));
+        h0 = dd->historyIndex();
+        dragRows(0, 4, 1, 1);
+        QCOMPARE(locked(), QStringLiteral("LLLLL..."));
+        QCOMPARE(dd->historyIndex(), h0 + 1);
+        dd->undo();
+        QCOMPARE(locked(), QStringLiteral("........"));
+
+        // single clicks still toggle exactly one row, one undo step each
+        h0 = dd->historyIndex();
+        rows.clear();
+        for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+            rows << tree->topLevelItem(i);
+            for (int k = 0; k < tree->topLevelItem(i)->childCount(); ++k) rows << tree->topLevelItem(i)->child(k);
+        }
+        refreshRows();
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier, cell(rows[1], 0));
+        QTest::qWait(20);
+        QCOMPARE(vis(), QStringLiteral("VhVVVVVV"));
+        QCOMPARE(dd->historyIndex(), h0 + 1);
+        QCOMPARE(lastLabel(dd), QStringLiteral("Hide Object"));
+        refreshRows();
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier, cell(rows[1], 0));
+        QTest::qWait(20);
+        QCOMPARE(vis(), QStringLiteral("VVVVVVVV"));
+        QCOMPARE(dd->historyIndex(), h0 + 2);
+        refreshRows();
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier, cell(rows[4], 1));
+        QTest::qWait(20);
+        QCOMPARE(locked(), QStringLiteral("....L..."));
+        QCOMPARE(dd->historyIndex(), h0 + 3);
+        refreshRows();
+        QTest::mouseClick(tree->viewport(), Qt::LeftButton, Qt::NoModifier, cell(rows[4], 1));
+        QTest::qWait(20);
+        QCOMPARE(locked(), QStringLiteral("........"));
+
+        // pressing on the eye and moving within the same row is still a plain click
+        h0 = dd->historyIndex();
+        {
+            QWidget *vp = tree->viewport();
+            refreshRows();
+            const QPoint a = cell(rows[3], 0);
+            QTest::mousePress(vp, Qt::LeftButton, Qt::NoModifier, a);
+            QTest::mouseMove(vp, a + QPoint(2, 1));
+            QTest::mouseRelease(vp, Qt::LeftButton, Qt::NoModifier, a + QPoint(2, 1));
+            QTest::qWait(20);
+        }
+        QCOMPARE(vis(), QStringLiteral("VVVhVVVV"));
+        QCOMPARE(dd->historyIndex(), h0 + 1);
+        dd->undo();
+        QCOMPARE(vis(), QStringLiteral("VVVVVVVV"));
+
+    }
+
     void cleanupTestCase() {
         for (Document *doc : w->findChildren<Document *>()) doc->markClean();
         w->close();
@@ -7359,7 +8579,7 @@ private slots:
                     }
                 }
                 *ok = drop && qtPickHidden && started;
-                if (pickRed) dlg->accept(); else dlg->reject();
+                if (pickRed) static_cast<QDialog *>(dlg)->accept(); else dlg->reject();
             });
         };
         bool ok = false;
@@ -7522,6 +8742,555 @@ private slots:
             if (QString::fromUtf8(file.readAll()).contains(raw)) offenders << src.relativeFilePath(f);
         }
         QVERIFY2(offenders.isEmpty(), qPrintable(offenders.join(QStringLiteral(", "))));
+    }
+
+    void updateCheckParsing() {
+        using updates::versionFromTag;
+        using updates::parseLatestRedirect;
+        const QUrl req(QStringLiteral("https://github.com/librebon/BonBon/releases/latest"));
+        const QVersionNumber cur = QVersionNumber::fromString(QStringLiteral("0.3.40"));
+        // tag formats
+        QCOMPARE(versionFromTag(QStringLiteral("v0.3.41")), QVersionNumber(0, 3, 41));
+        QCOMPARE(versionFromTag(QStringLiteral("0.3.41")), QVersionNumber(0, 3, 41));
+        QCOMPARE(versionFromTag(QStringLiteral("bonbon-0.3.40")), QVersionNumber(0, 3, 40));
+        QCOMPARE(versionFromTag(QStringLiteral("bonbon-0.3.37-Linux")), QVersionNumber(0, 3, 37));
+        QVERIFY(versionFromTag(QStringLiteral("nightly")).isNull());
+        QVERIFY(versionFromTag(QString()).isNull());
+        // comparison
+        QVERIFY(updates::isNewer(versionFromTag(QStringLiteral("v0.3.41")), cur));
+        QVERIFY(updates::isNewer(versionFromTag(QStringLiteral("0.4")), cur));
+        QVERIFY(!updates::isNewer(versionFromTag(QStringLiteral("0.3.40")), cur));
+        QVERIFY(!updates::isNewer(versionFromTag(QStringLiteral("bonbon-0.3.40")), cur));
+        QVERIFY(!updates::isNewer(versionFromTag(QStringLiteral("v0.3.39")), cur));
+        QVERIFY(!updates::isNewer(QVersionNumber(), cur));
+        // redirects (GitHub's real answer uses the bonbon- prefix)
+        auto r = parseLatestRedirect(req, QStringLiteral("https://github.com/librebon/BonBon/releases/tag/bonbon-0.3.40"));
+        QVERIFY(r.valid);
+        QCOMPARE(r.version, QVersionNumber(0, 3, 40));
+        QCOMPARE(r.page, QUrl(QStringLiteral("https://github.com/librebon/BonBon/releases/tag/bonbon-0.3.40")));
+        r = parseLatestRedirect(req, QStringLiteral("/librebon/BonBon/releases/tag/v0.3.41?x=1"));
+        QVERIFY(r.valid);
+        QCOMPARE(r.version, QVersionNumber(0, 3, 41));
+        QCOMPARE(r.page, QUrl(QStringLiteral("https://github.com/librebon/BonBon/releases/tag/v0.3.41")));
+        QVERIFY(updates::isNewer(r.version, cur));
+        // no releases yet: GitHub redirects to the releases list
+        QVERIFY(!parseLatestRedirect(req, QStringLiteral("https://github.com/librebon/BonBon/releases")).valid);
+        QVERIFY(!parseLatestRedirect(req, QStringLiteral("/librebon/BonBon/releases/")).valid);
+        // missing / garbage / non-https / tag without a version
+        QVERIFY(!parseLatestRedirect(req, QString()).valid);
+        QVERIFY(!parseLatestRedirect(req, QStringLiteral("https://github.com/librebon/BonBon/releases/tag/")).valid);
+        QVERIFY(!parseLatestRedirect(req, QStringLiteral("https://github.com/librebon/BonBon/releases/tag/nightly")).valid);
+        QVERIFY(!parseLatestRedirect(req, QStringLiteral("http://github.com/librebon/BonBon/releases/tag/v9.9.9")).valid);
+        // menu item sits in Help right above About
+        QAction *cu = w->action(QStringLiteral("help.check_updates"));
+        QVERIFY(cu);
+        QVERIFY(cu->isEnabled());
+        QMenu *help = nullptr;
+        for (QAction *a : w->menuBar()->actions()) if (a->text() == QStringLiteral("&Help")) help = a->menu();
+        QVERIFY(help);
+        const QList<QAction *> ha = help->actions();
+        const int i = ha.indexOf(cu);
+        QVERIFY(i >= 0 && i + 1 < ha.size());
+        QCOMPARE(ha.at(i + 1), w->action(QStringLiteral("help.about")));
+        // nothing network-related exists before the first click
+        QVERIFY(w->findChildren<QNetworkAccessManager *>().isEmpty());
+    }
+
+    // Restore Defaults in Preferences only resets the tab that is showing
+    void preferencesRestoreDefaultsPerTab() {
+        const Prefs saved = appState().prefs;
+        auto &sm = shortcuts::Manager::get();
+        const QString savedSet = sm.currentId();
+        appState().setPrefs(Prefs());
+        const Prefs def;
+        auto spin = [](PreferencesDialog &d, const char *n) { return d.findChild<QSpinBox *>(QLatin1String(n)); };
+        auto check = [](PreferencesDialog &d, const char *n) { return d.findChild<QCheckBox *>(QLatin1String(n)); };
+        auto combo = [](PreferencesDialog &d, const char *n) { return d.findChild<QComboBox *>(QLatin1String(n)); };
+        auto col = [](PreferencesDialog &d, const char *n) { return d.findChild<ColorButton *>(QLatin1String(n)); };
+        auto tabsOf = [](PreferencesDialog &d) { return d.findChild<QTabWidget *>(QStringLiteral("prefsTabs")); };
+        auto restore = [](PreferencesDialog &d) {
+            auto *bb = d.findChild<QDialogButtonBox *>();
+            QVERIFY(bb && bb->button(QDialogButtonBox::RestoreDefaults));
+            bb->button(QDialogButtonBox::RestoreDefaults)->click();
+        };
+        auto tabIndex = [](QTabWidget *t, const char *name) {
+            for (int i = 0; i < t->count(); ++i) if (t->tabText(i) == QLatin1String(name)) return i;
+            return -1;
+        };
+        auto modifyAll = [&](PreferencesDialog &d) {
+            // General
+            spin(d, "prefUndoSteps")->setValue(7);
+            spin(d, "prefUndoMemory")->setValue(2048);
+            col(d, "prefDefaultFill")->setColor(QColor(10, 200, 30));
+            combo(d, "prefInterpolation")->setCurrentIndex(3);
+            spin(d, "prefRecentFiles")->setValue(3);
+            check(d, "prefPasteAtMouse")->setChecked(true);
+            check(d, "prefDropImagesFlattened")->setChecked(true);
+            // Editing
+            check(d, "prefMouseHighlight")->setChecked(false);
+            check(d, "prefBrushCursors")->setChecked(false);
+            spin(d, "prefPickDistance")->setValue(9);
+            spin(d, "prefGridSize")->setValue(16);
+            spin(d, "prefFitMargin")->setValue(12);
+            // Themes
+            check(d, "prefAccentOverride")->setChecked(true);
+            col(d, "prefAccentColor")->setColor(QColor(200, 10, 10));
+            // Tablet
+            spin(d, "prefTabletMinSize")->setValue(55);
+            check(d, "prefTabletEraser")->setChecked(false);
+            d.tabletCurve()->setCurve(PreferencesDialog::curvePreset(2));
+        };
+        auto generalModified = [&](PreferencesDialog &d) {
+            return spin(d, "prefUndoSteps")->value() == 7 && spin(d, "prefUndoMemory")->value() == 2048
+                && col(d, "prefDefaultFill")->color() == QColor(10, 200, 30) && combo(d, "prefInterpolation")->currentIndex() == 3
+                && spin(d, "prefRecentFiles")->value() == 3 && check(d, "prefPasteAtMouse")->isChecked()
+                && check(d, "prefDropImagesFlattened")->isChecked();
+        };
+        auto generalDefault = [&](PreferencesDialog &d) {
+            return spin(d, "prefUndoSteps")->value() == def.undoSteps && spin(d, "prefUndoMemory")->value() == def.undoMemoryMB
+                && col(d, "prefDefaultFill")->color() == def.defaultFill && combo(d, "prefInterpolation")->currentIndex() == def.interpolation
+                && spin(d, "prefRecentFiles")->value() == def.recentFiles && !check(d, "prefPasteAtMouse")->isChecked()
+                && !check(d, "prefDropImagesFlattened")->isChecked();
+        };
+        auto editingModified = [&](PreferencesDialog &d) {
+            return !check(d, "prefMouseHighlight")->isChecked() && !check(d, "prefBrushCursors")->isChecked()
+                && spin(d, "prefPickDistance")->value() == 9 && spin(d, "prefGridSize")->value() == 16
+                && spin(d, "prefFitMargin")->value() == 12;
+        };
+        auto editingDefault = [&](PreferencesDialog &d) {
+            return check(d, "prefMouseHighlight")->isChecked() == def.mouseHighlight
+                && check(d, "prefBrushCursors")->isChecked() == def.brushSizeCursors
+                && spin(d, "prefPickDistance")->value() == def.pickDistance && spin(d, "prefGridSize")->value() == def.gridSize
+                && spin(d, "prefFitMargin")->value() == def.fitMargin;
+        };
+        auto themesModified = [&](PreferencesDialog &d) {
+            return check(d, "prefAccentOverride")->isChecked() && col(d, "prefAccentColor")->color() == QColor(200, 10, 10);
+        };
+        auto themesDefault = [&](PreferencesDialog &d) {
+            return check(d, "prefAccentOverride")->isChecked() == def.accentOverride
+                && combo(d, "prefTheme")->currentData().toString() == theme::defaultId();
+        };
+        auto tabletModified = [&](PreferencesDialog &d) {
+            return spin(d, "prefTabletMinSize")->value() == 55 && !check(d, "prefTabletEraser")->isChecked()
+                && d.tabletCurve()->curve() == tablet::normalizedCurve(PreferencesDialog::curvePreset(2));
+        };
+        auto tabletDefault = [&](PreferencesDialog &d) {
+            return spin(d, "prefTabletMinSize")->value() == def.tabletMinSize
+                && check(d, "prefTabletEraser")->isChecked() == def.tabletEraser
+                && d.tabletCurve()->curve() == tablet::normalizedCurve(def.tabletCurve);
+        };
+
+        // 1) Editing active: only Editing resets; OK keeps the mix
+        {
+            PreferencesDialog dlg(w);
+            auto *tabs = tabsOf(dlg);
+            QVERIFY(tabs);
+            modifyAll(dlg);
+            QVERIFY(generalModified(dlg) && editingModified(dlg) && themesModified(dlg) && tabletModified(dlg));
+            tabs->setCurrentIndex(tabIndex(tabs, "Editing"));
+            restore(dlg);
+            QVERIFY2(editingDefault(dlg), "Editing tab was not reset");
+            QVERIFY2(generalModified(dlg), "General changed when resetting Editing");
+            QVERIFY2(themesModified(dlg), "Themes changed when resetting Editing");
+            QVERIFY2(tabletModified(dlg), "Tablet changed when resetting Editing");
+            dlg.accept();
+            const Prefs out = dlg.prefs();
+            QCOMPARE(out.gridSize, def.gridSize);
+            QCOMPARE(out.pickDistance, def.pickDistance);
+            QCOMPARE(out.fitMargin, def.fitMargin);
+            QCOMPARE(out.mouseHighlight, def.mouseHighlight);
+            QCOMPARE(out.undoSteps, 7);
+            QCOMPARE(out.undoMemoryMB, 2048);
+            QCOMPARE(out.defaultFill, QColor(10, 200, 30));
+            QCOMPARE(out.interpolation, 3);
+            QCOMPARE(out.recentFiles, 3);
+            QVERIFY(out.pasteAtMouse && out.dropImagesFlattened);
+            QVERIFY(out.accentOverride);
+            QCOMPARE(out.tabletMinSize, 55);
+            QVERIFY(!out.tabletEraser);
+            // what MainWindow::editPreferences does on OK
+            appState().setPrefs(out);
+            QCOMPARE(appState().prefs.gridSize, def.gridSize);
+            QCOMPARE(appState().prefs.undoSteps, 7);
+        }
+        appState().setPrefs(Prefs());
+
+        // 2) General active: only General resets
+        {
+            PreferencesDialog dlg(w);
+            auto *tabs = tabsOf(dlg);
+            modifyAll(dlg);
+            tabs->setCurrentIndex(tabIndex(tabs, "General"));
+            restore(dlg);
+            QVERIFY2(generalDefault(dlg), "General tab was not reset");
+            QVERIFY2(editingModified(dlg), "Editing changed when resetting General");
+            QVERIFY2(themesModified(dlg), "Themes changed when resetting General");
+            QVERIFY2(tabletModified(dlg), "Tablet changed when resetting General");
+            dlg.reject();
+        }
+
+        // 3) Themes active: only Themes resets (live preview back to the default theme)
+        {
+            PreferencesDialog dlg(w);
+            auto *tabs = tabsOf(dlg);
+            modifyAll(dlg);
+            tabs->setCurrentIndex(tabIndex(tabs, "Themes"));
+            restore(dlg);
+            QVERIFY2(themesDefault(dlg), "Themes tab was not reset");
+            QVERIFY2(generalModified(dlg), "General changed when resetting Themes");
+            QVERIFY2(editingModified(dlg), "Editing changed when resetting Themes");
+            QVERIFY2(tabletModified(dlg), "Tablet changed when resetting Themes");
+            dlg.reject();
+        }
+        appState().setPrefs(Prefs());
+
+        // 4) Tablet active: only Tablet resets
+        {
+            PreferencesDialog dlg(w);
+            auto *tabs = tabsOf(dlg);
+            modifyAll(dlg);
+            tabs->setCurrentIndex(tabIndex(tabs, "Tablet"));
+            restore(dlg);
+            QVERIFY2(tabletDefault(dlg), "Tablet tab was not reset");
+            QVERIFY2(generalModified(dlg), "General changed when resetting Tablet");
+            QVERIFY2(editingModified(dlg), "Editing changed when resetting Tablet");
+            QVERIFY2(themesModified(dlg), "Themes changed when resetting Tablet");
+            dlg.reject();
+        }
+
+        // 5) Keyboard active: back to the built-in set, preference tabs untouched
+        {
+            const QString custom = sm.duplicate(brand::nameLower(), QStringLiteral("perTabResetSet"));
+            QVERIFY(!custom.isEmpty());
+            sm.setCurrent(custom);
+            PreferencesDialog dlg(w);
+            auto *tabs = tabsOf(dlg);
+            modifyAll(dlg);
+            tabs->setCurrentIndex(tabIndex(tabs, "Keyboard"));
+            auto *sets = combo(dlg, "prefShortcutSet");
+            QVERIFY(sets);
+            QCOMPARE(sets->currentData().toString(), custom);
+            restore(dlg);
+            QCOMPARE(sm.currentId(), brand::nameLower());
+            QCOMPARE(sets->currentData().toString(), brand::nameLower());
+            QVERIFY(sm.set(custom));   // the custom set itself is kept
+            QVERIFY2(generalModified(dlg) && editingModified(dlg) && themesModified(dlg) && tabletModified(dlg),
+                     "preference tabs changed when resetting Keyboard");
+            dlg.reject();
+            sm.setCurrent(brand::nameLower());
+            sm.remove(custom);
+        }
+
+        sm.setCurrent(savedSet);
+        appState().setPrefs(saved);
+    }
+
+    // View options: Fit / Center Selection, magnification steps, New Guide / Clear Guides,
+    // Pixel Grid, Snap to Pixel, Hide Edges, Hide Panels
+    void viewOptions() {
+        DocumentView *v = w->addDocument(Document::createNew(1000, 800, Qt::white));
+        QTest::qWait(30);
+        Document *dd = v->doc();
+        Canvas *cv = v->canvas();
+        auto addRect = [&](QRectF r) { VObject o; o.type = ObjType::Rect; o.rect = r; o.fillOn = true; o.fill = Qt::blue; o.strokeOn = false; o.id = dd->newId(); dd->addObject(o, 0, false); dd->commit(QStringLiteral("r")); return o.id; };
+        auto near = [](QPointF a, QPointF b) { return QLineF(a, b).length() < 1.0; };
+
+        // magnification: Fireworks' steps 6% .. 6400%
+        QVERIFY(w->findChild<QMenu *>(QStringLiteral("menuGrid")));
+        for (int pct : {6, 12, 6400}) QVERIFY2(w->action(QStringLiteral("view.zoom%1").arg(pct)), qPrintable(QString::number(pct)));
+        w->action(QStringLiteral("view.zoom6400"))->trigger();
+        QCOMPARE(cv->zoom(), 64.0);
+        w->action(QStringLiteral("view.zoom6"))->trigger();
+        QVERIFY(qAbs(cv->zoom() - 0.06) < 1e-9);
+
+        // Fit Selection: zooms to and centres the selected object
+        const quint64 a = addRect(QRectF(100, 100, 40, 30));
+        dd->setSelection({a});
+        w->action(QStringLiteral("view.fitsel"))->trigger();
+        QVERIFY(cv->zoom() > 5);
+        QVERIFY(near(cv->docCenter(), QPointF(120, 115)));
+        // ... a horizontal line (zero height) is a selection too, not "nothing selected"
+        VObject ln; ln.type = ObjType::Line; ln.p1 = QPointF(300, 200); ln.p2 = QPointF(500, 200); ln.strokeOn = true; ln.id = dd->newId(); dd->addObject(ln, 0, false); dd->commit(QStringLiteral("l"));
+        dd->setSelection({ln.id});
+        v->fit();
+        const double fitZoom = cv->zoom();
+        w->action(QStringLiteral("view.fitsel"))->trigger();
+        QVERIFY(cv->zoom() > fitZoom * 2);
+        QVERIFY(near(cv->docCenter(), QPointF(400, 200)));
+        // ... a lone pixel (marquee) selection
+        dd->clearSelection();
+        QPainterPath pp; pp.addRect(600, 500, 50, 40);
+        dd->combinePixelSelection(pp, Qt::NoModifier);
+        QVERIFY(w->action(QStringLiteral("view.fitsel"))->isEnabled());
+        w->action(QStringLiteral("view.fitsel"))->trigger();
+        QVERIFY(cv->zoom() > 5);
+        QVERIFY(near(cv->docCenter(), QPointF(625, 520)));
+        dd->clearPixelSelection();
+        // ... in the Preview mode too
+        dd->setSelection({ln.id});
+        v->setMode(1);
+        QTest::qWait(50);
+        v->fit();
+        w->action(QStringLiteral("view.fitsel"))->trigger();
+        QVERIFY(near(v->previewView()->center(), QPointF(400, 200)));
+        v->setMode(0);
+        QTest::qWait(30);
+
+        // Center Selection: pans without changing the zoom
+        dd->setSelection({a});
+        cv->setView(2.0, QPointF(500, 400));
+        w->action(QStringLiteral("view.centersel"))->trigger();
+        QCOMPARE(cv->zoom(), 2.0);
+        QVERIFY(near(cv->docCenter(), QPointF(120, 115)));
+
+        // Guides > New Guide... (exact position) and Clear Guides
+        QVERIFY(!w->action(QStringLiteral("view.guidesclear"))->isEnabled());
+        auto answerGuide = [&](int orient, double pos) {
+            QTimer::singleShot(50, [orient, pos] {
+                for (QWidget *tw : QApplication::topLevelWidgets())
+                    if (auto *dlg = qobject_cast<QDialog *>(tw); dlg && dlg->isVisible() && dlg->objectName() == QLatin1String("NewGuideDialog")) {
+                        dlg->findChild<QComboBox *>(QStringLiteral("guideOrientation"))->setCurrentIndex(orient);
+                        dlg->findChild<QDoubleSpinBox *>(QStringLiteral("guidePosition"))->setValue(pos);
+                        static_cast<QDialog *>(dlg)->accept();
+                        return;
+                    }
+            });
+        };
+        GuideSettings gs = dd->guides; gs.show = false; dd->setGuides(gs);
+        answerGuide(0, 123.5);
+        w->action(QStringLiteral("view.guidenew"))->trigger();
+        QCOMPARE(dd->guides.h, QVector<double>({123.5}));
+        QVERIFY(dd->guides.show);   // a new guide is visible
+        answerGuide(1, 640);
+        w->action(QStringLiteral("view.guidenew"))->trigger();
+        QCOMPARE(dd->guides.v, QVector<double>({640}));
+        QVERIFY(w->action(QStringLiteral("view.guidesclear"))->isEnabled());
+        w->action(QStringLiteral("view.guidesclear"))->trigger();
+        QVERIFY(dd->guides.h.isEmpty() && dd->guides.v.isEmpty());
+        QVERIFY(!w->action(QStringLiteral("view.guidesclear"))->isEnabled());
+
+        // Snap to Pixel: whole pixels, but the grid and guides still win
+        QVERIFY(!appState().snapToPixel);
+        QCOMPARE(cv->snapPoint({10.4, 7.6}), QPointF(10.4, 7.6));
+        w->action(QStringLiteral("view.snappixel"))->trigger();
+        QVERIFY(appState().snapToPixel && w->action(QStringLiteral("view.snappixel"))->isChecked());
+        QCOMPARE(cv->snapPoint({10.4, 7.6}), QPointF(10, 8));
+        GridSettings g = dd->grid; g.snap = true; g.x = g.y = 10; dd->setGrid(g);
+        QCOMPARE(cv->snapPoint({21.3, 38.8}), QPointF(20, 40));
+        g.snap = false; dd->setGrid(g);
+        gs = dd->guides; gs.v = {50.5}; gs.snap = true; gs.show = true; dd->setGuides(gs);
+        cv->setZoom(1.0);
+        QCOMPARE(cv->snapPoint({52, 20.2}), QPointF(50.5, 20));
+        // drawing with Snap to Pixel lands on whole pixels
+        cv->setView(1.0, QPointF(500, 400));
+        appState().setTool(Tool::Rect);
+        drag(cv, {200.3, 300.6}, {260.7, 340.2});
+        QCOMPARE(dd->singleSelected()->rect, QRectF(QPointF(200, 301), QPointF(261, 340)));
+        w->action(QStringLiteral("view.snappixel"))->trigger();
+        QVERIFY(!appState().snapToPixel);
+
+        // Pixel Grid: only drawn from 800% up, and only when switched on
+        auto shot = [&] { QCoreApplication::processEvents(); return cv->grab().toImage(); };
+        cv->setView(8.0, QPointF(120, 115));
+        const QImage off8 = shot();
+        cv->setView(4.0, QPointF(120, 115));
+        const QImage off4 = shot();
+        QVERIFY(!appState().pixelGrid);
+        w->action(QStringLiteral("view.pixelgrid"))->trigger();
+        QVERIFY(appState().pixelGrid && w->action(QStringLiteral("view.pixelgrid"))->isChecked());
+        cv->setView(4.0, QPointF(120, 115));
+        QCOMPARE(shot(), off4);          // below 800%: nothing changes
+        cv->setView(8.0, QPointF(120, 115));
+        QVERIFY(shot() != off8);         // 800%: the grid appears
+        w->action(QStringLiteral("view.pixelgrid"))->trigger();
+        QCOMPARE(shot(), off8);
+
+        // Hide Edges (Ctrl+H): selection outlines and handles disappear, the selection stays
+        QCOMPARE(w->action(QStringLiteral("view.hideedges"))->shortcut(), QKeySequence(QStringLiteral("Ctrl+H")));
+        appState().setTool(Tool::Pointer);
+        dd->setSelection({a});
+        cv->setView(2.0, QPointF(120, 115));
+        const QImage edges = shot();
+        w->action(QStringLiteral("view.hideedges"))->trigger();
+        QVERIFY(appState().hideEdges && w->action(QStringLiteral("view.hideedges"))->isChecked());
+        QVERIFY(shot() != edges);
+        QCOMPARE(dd->selection.size(), 1);
+        w->action(QStringLiteral("view.hideedges"))->trigger();
+        QVERIFY(!appState().hideEdges);
+        QCOMPARE(shot(), edges);
+
+        // Hide Panels (F4): hides the visible docks and restores exactly those
+        QCOMPARE(w->action(QStringLiteral("view.hidepanels"))->shortcut(), QKeySequence(QStringLiteral("F4")));
+        QList<QDockWidget *> docks = w->findChildren<QDockWidget *>(QString(), Qt::FindDirectChildrenOnly);
+        QVERIFY(!docks.isEmpty());
+        QList<bool> before;
+        for (QDockWidget *dk : docks) before << dk->isVisible();
+        QVERIFY(before.contains(true));
+        w->action(QStringLiteral("view.hidepanels"))->trigger();
+        for (QDockWidget *dk : docks) QVERIFY(dk->isHidden());
+        QVERIFY(w->action(QStringLiteral("view.hidepanels"))->isChecked());
+        w->action(QStringLiteral("view.hidepanels"))->trigger();
+        for (int i = 0; i < docks.size(); ++i) QCOMPARE(docks[i]->isVisible(), before[i]);
+        QVERIFY(!w->action(QStringLiteral("view.hidepanels"))->isChecked());
+
+        appState().setTool(Tool::Pointer);
+        dd->markClean();
+        w->action(QStringLiteral("file.close"))->trigger();
+    }
+
+    // Help > Keyboard Shortcuts: searchable reference with Assigned / Unassigned / Conflicts filters,
+    // the tool & canvas modifier combinations, and a jump to Preferences > Keyboard.
+    void keyboardShortcutsReference() {
+        auto &sm = shortcuts::Manager::get();
+        const QString savedSet = sm.currentId();
+        sm.setCurrent(brand::nameLower());
+        sm.apply(w);
+        QAction *help = w->action(QStringLiteral("help.shortcuts"));
+        QVERIFY(help);
+        QCOMPARE(help->shortcut(), QKeySequence(Qt::Key_F1));
+
+        struct Seen { bool opened = false; int commands = 0, modifiers = 0, unassigned = 0, conflicts = 0;
+                      bool tabs = false, customize = false, penRebound = false; QString summary; };
+        Seen seen;
+        QTimer::singleShot(80, [&] {
+            auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!d || d->objectName() != QLatin1String("keyboardShortcutsDialog")) return;
+            seen.opened = true;
+            auto *tabs = d->findChild<QTabWidget *>(QStringLiteral("shortcutsTabs"));
+            auto *tree = d->findChild<QTreeWidget *>(QStringLiteral("shortcutsTree"));
+            auto *mods = d->findChild<QTreeWidget *>(QStringLiteral("shortcutsModifierTree"));
+            auto *filter = d->findChild<QComboBox *>(QStringLiteral("shortcutsFilter"));
+            auto *search = d->findChild<QLineEdit *>(QStringLiteral("shortcutsSearch"));
+            auto *cfg = d->findChild<QPushButton *>(QStringLiteral("shortcutsConfigure"));
+            auto *summary = d->findChild<QLabel *>(QStringLiteral("shortcutsSummary"));
+            seen.tabs = tabs && tabs->count() == 2;
+            seen.customize = cfg && cfg->text().startsWith(QStringLiteral("Customize Shortcuts"));
+            auto leaves = [](QTreeWidget *tw, bool withId) {
+                int n = 0;
+                std::function<void(QTreeWidgetItem *)> walk = [&](QTreeWidgetItem *it) {
+                    if (it->childCount() == 0 && (!withId || !it->data(0, Qt::UserRole).toString().isEmpty())) ++n;
+                    for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+                };
+                for (int i = 0; i < tw->topLevelItemCount(); ++i) walk(tw->topLevelItem(i));
+                return n;
+            };
+            auto findId = [](QTreeWidget *tw, const QString &id) -> QTreeWidgetItem * {
+                QTreeWidgetItem *found = nullptr;
+                std::function<void(QTreeWidgetItem *)> walk = [&](QTreeWidgetItem *it) {
+                    if (it->data(0, Qt::UserRole).toString() == id) found = it;
+                    for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+                };
+                for (int i = 0; i < tw->topLevelItemCount(); ++i) walk(tw->topLevelItem(i));
+                return found;
+            };
+            if (tree && mods && filter && search) {
+                seen.commands = leaves(tree, true);
+                seen.modifiers = leaves(mods, false);
+                QTreeWidgetItem *pen = findId(tree, QStringLiteral("tool.Pen"));
+                if (pen) seen.penRebound = pen->text(1) == QKeySequence(Qt::Key_F9).toString(QKeySequence::NativeText);
+                filter->setCurrentIndex(2);   // Unassigned
+                seen.unassigned = leaves(tree, true);
+                bool allUnassigned = true;
+                std::function<void(QTreeWidgetItem *)> chk = [&](QTreeWidgetItem *it) {
+                    const QString id = it->data(0, Qt::UserRole).toString();
+                    if (!id.isEmpty() && !sm.allShortcutText(id).isEmpty()) allUnassigned = false;
+                    for (int i = 0; i < it->childCount(); ++i) chk(it->child(i));
+                };
+                for (int i = 0; i < tree->topLevelItemCount(); ++i) chk(tree->topLevelItem(i));
+                if (!allUnassigned) seen.unassigned = -1;
+                filter->setCurrentIndex(3);   // Conflicts
+                seen.conflicts = leaves(tree, true);
+                filter->setCurrentIndex(0);
+                search->setText(QStringLiteral("Pen"));
+                const int penHits = leaves(tree, true);
+                QVERIFY(penHits > 0 && penHits < seen.commands);
+                search->clear();
+            }
+            if (summary) seen.summary = summary->text();
+            d->reject();
+        });
+        help->trigger();
+        QVERIFY(seen.opened);
+        QVERIFY(seen.tabs);
+        QVERIFY(seen.customize);
+        QVERIFY2(seen.commands > 100, qPrintable(QString::number(seen.commands)));
+        QVERIFY2(seen.modifiers >= 30, qPrintable(QString::number(seen.modifiers)));
+        QVERIFY2(seen.unassigned > 0, qPrintable(QString::number(seen.unassigned)));
+        QCOMPARE(seen.conflicts, 0);   // the built-in set has no conflicts
+        qInfo() << "shortcuts reference:" << seen.commands << "commands," << seen.modifiers << "modifier rows,"
+                << seen.unassigned << "unassigned;" << seen.summary;
+
+        // a custom set: rebind Pen to F9 and make Export Preview collide with Save (Ctrl+S)
+        const QString custom = sm.duplicate(brand::nameLower(), QStringLiteral("shortcutsRefTest"));
+        QVERIFY(!custom.isEmpty());
+        sm.setCurrent(custom);
+        sm.setSequences(QStringLiteral("tool.Pen"), {QKeySequence(Qt::Key_F9)});
+        const QList<QKeySequence> saveKeys = sm.sequences(QStringLiteral("file.save"));
+        QVERIFY(!saveKeys.isEmpty());
+        sm.setSequences(QStringLiteral("file.exportpreview"), saveKeys);
+        sm.apply(w);
+        QVERIFY(!sm.conflictsOf(QStringLiteral("file.exportpreview")).isEmpty());
+        QVERIFY(sm.conflictsOf(QStringLiteral("file.save")).contains(QStringLiteral("file.exportpreview")));
+        Seen seen2;
+        QTimer::singleShot(80, [&] {
+            auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!d || d->objectName() != QLatin1String("keyboardShortcutsDialog")) return;
+            seen2.opened = true;
+            auto *tree = d->findChild<QTreeWidget *>(QStringLiteral("shortcutsTree"));
+            auto *filter = d->findChild<QComboBox *>(QStringLiteral("shortcutsFilter"));
+            QTreeWidgetItem *pen = nullptr, *exp = nullptr;
+            std::function<void(QTreeWidgetItem *)> walk = [&](QTreeWidgetItem *it) {
+                const QString id = it->data(0, Qt::UserRole).toString();
+                if (id == QLatin1String("tool.Pen")) pen = it;
+                if (id == QLatin1String("file.exportpreview")) exp = it;
+                if (!id.isEmpty()) ++seen2.commands;
+                for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+            };
+            if (tree) for (int i = 0; i < tree->topLevelItemCount(); ++i) walk(tree->topLevelItem(i));
+            seen2.penRebound = pen && pen->text(1) == QKeySequence(Qt::Key_F9).toString(QKeySequence::NativeText);
+            seen2.unassigned = exp && exp->text(2).contains(QStringLiteral("Conflicts with")) ? 1 : 0;
+            if (filter && tree) {
+                filter->setCurrentIndex(3);
+                int n = 0;
+                std::function<void(QTreeWidgetItem *)> cnt = [&](QTreeWidgetItem *it) {
+                    if (!it->data(0, Qt::UserRole).toString().isEmpty()) ++n;
+                    for (int i = 0; i < it->childCount(); ++i) cnt(it->child(i));
+                };
+                for (int i = 0; i < tree->topLevelItemCount(); ++i) cnt(tree->topLevelItem(i));
+                seen2.conflicts = n;
+            }
+            d->reject();
+        });
+        help->trigger();
+        QVERIFY(seen2.opened);
+        QVERIFY(seen2.penRebound);
+        QCOMPARE(seen2.conflicts, 2);
+        QCOMPARE(seen2.unassigned, 1);
+
+        // tooltips follow the custom set: Pen tool button and the Align panel / Frames panel buttons
+        if (QWidget *penBtn = w->findChild<QWidget *>(QStringLiteral("tool_Pen")))
+            QVERIFY2(penBtn->toolTip().contains(QStringLiteral("(F9)")), qPrintable(penBtn->toolTip()));
+        bool alignTip = false, framesTip = false;
+        for (QToolButton *b : w->findChildren<QToolButton *>()) {
+            if (b->toolTip().startsWith(QStringLiteral("Align left ("))) alignTip = true;
+            if (b->toolTip().startsWith(QStringLiteral("Play / stop ("))) framesTip = true;
+        }
+        QVERIFY(alignTip);
+        QVERIFY(framesTip);
+        // flyout menus list each tool with its shortcut
+        bool flyoutShortcut = false;
+        if (auto *fm = w->findChild<QMenu *>(QStringLiteral("flyout_Pen")))
+            for (QAction *a : fm->actions())
+                if (a->objectName() == QLatin1String("flyoutItem_Pen") && a->text() == QStringLiteral("Pen\tF9")) flyoutShortcut = true;
+        QVERIFY(flyoutShortcut);
+        // main toolbar buttons carry the shortcut in their tooltip
+        QVERIFY(w->action(QStringLiteral("file.save"))->toolTip().startsWith(QStringLiteral("Save (")));
+
+        sm.setCurrent(savedSet.isEmpty() ? brand::nameLower() : savedSet);
+        sm.remove(custom);
+        sm.apply(w);
+        if (QWidget *penBtn = w->findChild<QWidget *>(QStringLiteral("tool_Pen")))
+            QVERIFY2(!penBtn->toolTip().contains(QStringLiteral("(F9)")), qPrintable(penBtn->toolTip()));
     }
 };
 

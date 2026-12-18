@@ -59,7 +59,6 @@ private:
     std::function<Settings()> m_settings;
     QImage m_img;
     QPointF m_last;
-    double m_lastP = 1;
     bool m_down = false;
     QString m_readout;
 };

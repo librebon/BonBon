@@ -617,7 +617,7 @@ QColor EditStrokeDialog::previewBackgroundFor(int mode, const QColor &stroke, co
                 const int a = qAlpha(sl[x]);
                 if (a <= 10) continue;
                 const double af = a / 255.0;
-                const int li = qBound(0, int(qRound(0.299 * qRed(sl[x]) + 0.587 * qGreen(sl[x]) + 0.114 * qBlue(sl[x]))), 255);
+                const int li = qBound(0, qRound(0.299 * qRed(sl[x]) + 0.587 * qGreen(sl[x]) + 0.114 * qBlue(sl[x])), 255);
                 wLuma += (li / 255.0) * af;
                 wA += af;
                 hist[li] += af;

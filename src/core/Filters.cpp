@@ -113,9 +113,11 @@ QPainterPath maskToPath(const QImage &mask, const QTransform &toCanvas) {
     mono.setColor(0, qRgb(255, 255, 255));
     mono.setColor(1, qRgb(0, 0, 0));
     mono.fill(0);
+    // MonoLSB: pixel x is bit (x & 7) of byte x >> 3 (same bits setPixel(x, y, 1) would set)
     for (int y = 0; y < mask.height(); ++y) {
         const uchar *m = mask.constScanLine(y);
-        for (int x = 0; x < mask.width(); ++x) if (m[x] > 127) mono.setPixel(x, y, 1);
+        uchar *d = mono.scanLine(y);
+        for (int x = 0; x < mask.width(); ++x) if (m[x] > 127) d[x >> 3] |= uchar(1 << (x & 7));
     }
     QRegion rgn(QBitmap::fromImage(mono));
     QPainterPath path;

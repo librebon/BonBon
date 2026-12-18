@@ -187,19 +187,31 @@ private slots:
             stack->relayout();
             drain();
 
-            QStringList labels;
-            for (auto *b : align->findChildren<QToolButton *>()) {
-                if (b == align->findChild<QToolButton *>(QStringLiteral("alignToCanvas"))) continue;
-                labels << b->text();
-                QVERIFY2(buttonTextUnelided(b),
-                         qPrintable(QStringLiteral("elided Align button '%1' width %2 hint %3")
-                                        .arg(b->text()).arg(b->width()).arg(b->sizeHint().width())));
+            // The ten align / distribute / size buttons are 22x22 drawn-icon buttons
+            // (alignBtn0..alignBtn9) with a tooltip and accessible name, no text label.
+            static const char *tips[] = {"Align left", "Align centre (vertical axis)", "Align right", "Align top",
+                                         "Align middle (horizontal axis)", "Align bottom", "Distribute horizontally",
+                                         "Distribute vertically", "Make same width", "Make same height"};
+            int found = 0;
+            for (int i = 0; i < 10; ++i) {
+                auto *b = align->findChild<QToolButton *>(QStringLiteral("alignBtn%1").arg(i));
+                QVERIFY2(b, qPrintable(QStringLiteral("missing Align button alignBtn%1").arg(i)));
+                ++found;
+                QVERIFY2(b->isVisible(), qPrintable(QStringLiteral("Align button %1 hidden").arg(i)));
+                QVERIFY2(!b->icon().isNull(), qPrintable(QStringLiteral("Align button %1 has no icon").arg(i)));
+                QVERIFY2(b->text().isEmpty(), qPrintable(QStringLiteral("Align button %1 has text '%2'").arg(i).arg(b->text())));
+                QVERIFY2(b->toolTip().startsWith(QString::fromLatin1(tips[i])),
+                         qPrintable(QStringLiteral("Align button %1 tooltip '%2'").arg(i).arg(b->toolTip())));
+                QVERIFY2(b->width() >= b->iconSize().width() && b->height() >= b->iconSize().height(),
+                         qPrintable(QStringLiteral("Align button %1 too small for its icon: %2x%3")
+                                        .arg(i).arg(b->width()).arg(b->height())));
+                QVERIFY2(align->rect().contains(QRect(b->mapTo(align, QPoint(0, 0)), b->size())),
+                         qPrintable(QStringLiteral("Align button %1 clipped by the panel").arg(i)));
             }
-            QVERIFY(labels.contains(QString::fromUtf8("|↔|")));
-            QVERIFY(labels.contains(QString::fromUtf8("↕")));
-            QVERIFY(labels.contains(QStringLiteral("=W")));
-            QVERIFY(labels.contains(QStringLiteral("=H")));
-            QVERIFY(!labels.contains(QStringLiteral("...")));
+            QCOMPARE(found, 10);
+            auto *toCanvas = align->findChild<QToolButton *>(QStringLiteral("alignToCanvas"));
+            QVERIFY(toCanvas);
+            QVERIFY(!toCanvas->icon().isNull());
 
             QVERIFY(noElidedDockButtons(align));
             QVERIFY(noElidedDockButtons(opt));

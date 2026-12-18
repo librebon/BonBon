@@ -31,11 +31,23 @@
   </description>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.40/data/screenshots/01-main.png</image>
+      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.42/data/screenshots/01-main.png</image>
       <caption>Editing a bitmap document</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.42" date="2026-12-18">
+      <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.42</url>
+      <description>
+        <p>Panels can be dragged to reorder, float, redock and form new columns, and the layout is kept. The Subselection tool can grab, select and edit individual anchors. Styles can be applied by clicking, work on groups and multiple selections, support opacity and blend modes, can be edited or redefined, and can be organised into named categories. The Align panel now shows Fireworks-style icons with all 11 buttons on one row. New view options add Center Selection, New and Clear Guides, Pixel Grid, Snap to Pixel, Hide Edges, Hide Panels and Full Screen, and Fit Selection is fixed. A searchable keyboard shortcut reference is available from Help. In the Layers panel, dragging across the eye or lock columns toggles several rows at once. The welcome screen now centres reliably over the main window, and the custom accent colour swatch stays clickable while unchecked. File loading is hardened against truncated or damaged PSD, KTX2 and .lwd files, and File &gt; Export HTML now warns when overlapping slices are skipped.</p>
+      </description>
+    </release>
+    <release version="0.3.41" date="2026-12-17">
+      <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.41</url>
+      <description>
+        <p>Help &gt; Check for Updates looks up the latest release on GitHub and opens its page when a newer version is available. The first time Bonbon starts on a computer, a welcome screen lets you choose theme settings with a live preview, and --welcome opens it again later. Restore Defaults in Preferences now resets only the tab that is showing. macOS builds (.app / .dmg) can now be made, including automatically with GitHub Actions.</p>
+      </description>
+    </release>
     <release version="0.3.40" date="2026-12-15">
       <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.40</url>
       <description>

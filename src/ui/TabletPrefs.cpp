@@ -164,7 +164,6 @@ void TabletTestArea::penAt(QPointF pos, double raw, double tiltX, double tiltY, 
         else p.drawPoint(pos);
         m_down = true;
         m_last = pos;
-        m_lastP = mapped;
     } else {
         m_down = false;
     }

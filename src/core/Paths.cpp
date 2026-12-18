@@ -7,6 +7,7 @@
 #include <QSet>
 #include <QtMath>
 #include <algorithm>
+#include <functional>
 #include <cmath>
 
 namespace paths {
@@ -86,6 +87,7 @@ void fromPainterPath(VObject &o, const QPainterPath &p) {
     // contour starts may need fixing after removals inside finish(): recompute from scratch is
     // unnecessary because finish() only trims the tail of the current contour.
     o.type = ObjType::Path;
+    o.xform = QTransform();   // a path bakes its transform into its points (usesXform())
     o.clearPointPressure();
     o.clearPointSense();
     o.points = pts;
@@ -245,9 +247,18 @@ static void copyAttributes(VObject &dst, const VObject &src) {
     dst.points = pts; dst.hIn = in; dst.hOut = out; dst.contours = cs; dst.closed = cl;
 }
 
+// removes the objects wherever they are (Subselection can pick group members); a group emptied by
+// the removal goes too
+static void removeIdsIn(QVector<VObject> &v, const QSet<quint64> &ids) {
+    v.erase(std::remove_if(v.begin(), v.end(), [&](const VObject &o) { return ids.contains(o.id); }), v.end());
+    for (int i = 0; i < v.size(); ++i) {
+        if (v[i].type != ObjType::Group || v[i].children.isEmpty()) continue;
+        removeIdsIn(v[i].children, ids);
+        if (v[i].children.isEmpty()) v.remove(i--);
+    }
+}
 static void removeIds(Document &doc, const QSet<quint64> &ids) {
-    for (auto &l : doc.frame().layers)
-        l.erase(std::remove_if(l.begin(), l.end(), [&](const VObject &o) { return ids.contains(o.id); }), l.end());
+    for (auto &l : doc.frame().layers) removeIdsIn(l, ids);
 }
 
 static void appendContours(VObject &dst, const VObject &src) {
@@ -255,6 +266,13 @@ static void appendContours(VObject &dst, const VObject &src) {
     VObject s = src;
     s.ensureHandles();
     const int base = dst.points.size();
+    // pressure data survives only when both sides carry it
+    QVector<double> *da[5] = {&dst.ptSize, &dst.ptOpacity, &dst.ptPressure, &dst.ptSpeed, &dst.ptTime};
+    const QVector<double> *sa[5] = {&s.ptSize, &s.ptOpacity, &s.ptPressure, &s.ptSpeed, &s.ptTime};
+    for (int k = 0; k < 5; ++k) {
+        if (da[k]->size() == base && sa[k]->size() == s.points.size()) *da[k] << *sa[k];
+        else da[k]->clear();
+    }
     if (base > 0) dst.contours << base;
     for (int c : s.contours) dst.contours << base + c;
     dst.points << s.points;
@@ -289,6 +307,14 @@ bool combine(Document &doc, Combine op, QString *err) {
     }
     case Combine::Join: {
         VObject res = *bottom;
+        // Fireworks: joining two open paths connects them at their nearest ends
+        if (sel.size() == 2 && joinOpenPaths(res, *top)) {
+            if (res.name.isEmpty() || res.name == objTypeLabel(bottom->type)) res.name = QStringLiteral("Path");
+            remove << top->id;
+            *bottom = res;
+            newSel << bottom->id;
+            break;
+        }
         toPath(res);
         for (int i = 1; i < sel.size(); ++i) {
             VObject p = *sel[i];
@@ -329,9 +355,11 @@ bool combine(Document &doc, Combine op, QString *err) {
 int split(Document &doc) {
     int n = 0;
     QSet<quint64> newSel = doc.selection;
-    for (auto &l : doc.frame().layers) {
+    // group members too (Subselection selects them)
+    std::function<void(QVector<VObject> &)> splitIn = [&](QVector<VObject> &l) {
         for (int idx = 0; idx < l.size(); ++idx) {
             VObject &o = l[idx];
+            if (o.type == ObjType::Group && !o.locked) { splitIn(o.children); continue; }
             if (!doc.selection.contains(o.id) || o.locked || o.type != ObjType::Path || o.contours.isEmpty()) continue;
             VObject src = o;
             src.ensureHandles();
@@ -343,6 +371,8 @@ int split(Document &doc) {
                 p.points = src.points.mid(a, b - a);
                 p.hIn = src.hIn.mid(a, b - a);
                 p.hOut = src.hOut.mid(a, b - a);
+                QVector<double> VObject::*arr[5] = {&VObject::ptSize, &VObject::ptOpacity, &VObject::ptPressure, &VObject::ptSpeed, &VObject::ptTime};
+                for (auto m : arr) p.*m = (src.*m).size() == src.points.size() ? (src.*m).mid(a, b - a) : QVector<double>();
                 p.contours.clear();
                 p.dropTrivialHandles();
                 p.id = c == 0 ? src.id : doc.newId();
@@ -355,7 +385,8 @@ int split(Document &doc) {
             idx += parts.size() - 1;
             ++n;
         }
-    }
+    };
+    for (auto &l : doc.frame().layers) splitIn(l);
     if (n) doc.setSelection(newSel);
     return n;
 }
@@ -880,6 +911,191 @@ QVector<TaperPiece> taperOutline(const VObject &o, double halfWidth) {
         }
     }
     return out;
+}
+
+// ------------------------------------------------------------- node editing
+// Per-anchor arrays (handles and pressure data) are rebuilt together; data whose count no longer
+// matches the points is uniform anyway and is dropped.
+namespace {
+struct AnchorArrays {
+    QVector<double> *v[5];
+    explicit AnchorArrays(VObject &o) : v{&o.ptSize, &o.ptOpacity, &o.ptPressure, &o.ptSpeed, &o.ptTime} {}
+};
+// keeps the anchors listed in order (indices into the old arrays; repeats allowed)
+void reorderAnchors(VObject &o, const QVector<int> &order) {
+    const int n = o.points.size();
+    o.ensureHandles();
+    QPolygonF pts, in, out;
+    pts.reserve(order.size()); in.reserve(order.size()); out.reserve(order.size());
+    for (int i : order) { pts << o.points[i]; in << o.hIn[i]; out << o.hOut[i]; }
+    AnchorArrays arr(o);
+    for (QVector<double> *a : arr.v) {
+        if (a->size() != n) { a->clear(); continue; }
+        QVector<double> r;
+        r.reserve(order.size());
+        for (int i : order) r << (*a)[i];
+        *a = r;
+    }
+    o.points = pts; o.hIn = in; o.hOut = out;
+}
+void reverseAnchors(VObject &o) {
+    QVector<int> order;
+    for (int i = o.points.size() - 1; i >= 0; --i) order << i;
+    reorderAnchors(o, order);
+    std::swap(o.hIn, o.hOut);
+}
+}
+
+bool deletePoints(VObject &o, const QVector<int> &idx) {
+    if (o.type != ObjType::Path) return true;
+    const int n = o.points.size();
+    QVector<bool> del(n, false);
+    for (int i : idx) if (i >= 0 && i < n) del[i] = true;
+    QVector<int> order, starts;
+    for (int c = 0; c < o.contourCount(); ++c) {
+        int a, b;
+        o.contourRange(c, &a, &b);
+        QVector<int> keep;
+        for (int i = a; i < b; ++i) if (!del[i]) keep << i;
+        if (keep.size() < 2) continue;          // a lone point is not a path: the contour goes
+        if (!order.isEmpty()) starts << order.size();
+        order << keep;
+    }
+    if (order.isEmpty()) return false;
+    reorderAnchors(o, order);
+    o.contours = starts;
+    o.dropTrivialHandles();
+    return true;
+}
+
+bool isSmoothPoint(const VObject &o, int i) {
+    if (o.type != ObjType::Path || i < 0 || i >= o.points.size()) return false;
+    const bool curves = o.hIn.size() == o.points.size() && o.hOut.size() == o.points.size();
+    return curves && (!samePt(o.hIn[i], o.points[i]) || !samePt(o.hOut[i], o.points[i]));
+}
+
+static int prevInContour(const VObject &o, int i) {
+    int a, b;
+    o.contourRange(o.contourOfPoint(i), &a, &b);
+    if (i > a) return i - 1;
+    return (o.closed && b - a > 1) ? b - 1 : -1;
+}
+
+bool setPointSmooth(VObject &o, int i, bool smooth) {
+    if (o.type != ObjType::Path || i < 0 || i >= o.points.size()) return false;
+    const QPointF p = o.points[i];
+    if (!smooth) {
+        if (!isSmoothPoint(o, i)) return false;
+        o.hIn[i] = o.hOut[i] = p;
+        o.dropTrivialHandles();
+        return true;
+    }
+    const int pv = prevInContour(o, i), nx = nextInContour(o, i);
+    QPointF dir;
+    if (pv >= 0 && nx >= 0) dir = o.points[nx] - o.points[pv];
+    else if (nx >= 0) dir = o.points[nx] - p;
+    else if (pv >= 0) dir = p - o.points[pv];
+    const double len = std::hypot(dir.x(), dir.y());
+    if (len < 1e-9) return false;
+    dir /= len;
+    const double lin = pv >= 0 ? QLineF(p, o.points[pv]).length() / 3 : 0;
+    const double lout = nx >= 0 ? QLineF(p, o.points[nx]).length() / 3 : 0;
+    o.ensureHandles();
+    o.hIn[i] = p - dir * lin;
+    o.hOut[i] = p + dir * lout;
+    o.dropTrivialHandles();
+    return true;
+}
+
+int insertPointNear(VObject &o, const QPointF &p, double tol) {
+    int seg = -1;
+    double t = 0, dist = 1e300;
+    if (!nearestSegment(o, p, &seg, &t, &dist) || dist > tol || seg < 0) return -1;
+    const bool hadCurves = o.hasCurves();
+    const int at = splitSegment(o, seg, qBound(0.001, t, 0.999));
+    if (!hadCurves) o.dropTrivialHandles();
+    return at;
+}
+
+bool openPath(VObject &o, int at) {
+    if (o.type != ObjType::Path || !o.closed || o.points.size() < 2) return false;
+    if (at < 0 || at >= o.points.size() || !o.contours.isEmpty()) {
+        o.closed = false;   // the closing segments go (every contour of a composite path)
+        return true;
+    }
+    // single contour: the anchor becomes both ends of the open path
+    const int n = o.points.size();
+    o.ensureHandles();
+    const QPointF keepIn = o.hIn[at];
+    QVector<int> order;
+    for (int k = 0; k <= n; ++k) order << (at + k) % n;
+    reorderAnchors(o, order);
+    o.hIn[0] = o.points[0];
+    o.hIn[n] = keepIn;
+    o.hOut[n] = o.points[n];
+    o.closed = false;
+    o.dropTrivialHandles();
+    return true;
+}
+
+bool closePath(VObject &o) {
+    if (o.type != ObjType::Path || o.closed) return false;
+    for (int c = 0; c < o.contourCount(); ++c) {
+        int a, b;
+        o.contourRange(c, &a, &b);
+        if (b - a < 2) return false;
+    }
+    // ends that already meet become one node
+    if (o.contours.isEmpty() && o.points.size() >= 3 && QLineF(o.points.first(), o.points.last()).length() < 0.5) {
+        o.ensureHandles();
+        o.hIn[0] = o.hIn.last();
+        QVector<int> order;
+        for (int i = 0; i + 1 < o.points.size(); ++i) order << i;
+        reorderAnchors(o, order);
+        o.dropTrivialHandles();
+    }
+    o.closed = true;
+    return true;
+}
+
+bool joinOpenPaths(VObject &dst, const VObject &srcIn) {
+    VObject src = srcIn;
+    VObject d0 = dst;
+    if (!toPath(d0) || !toPath(src)) return false;
+    auto simpleOpen = [](const VObject &o) { return o.type == ObjType::Path && !o.closed && o.contours.isEmpty() && o.points.size() >= 2; };
+    if (!simpleOpen(d0) || !simpleOpen(src)) return false;
+    dst = d0;
+    const double dES = QLineF(dst.points.last(), src.points.first()).length();
+    const double dEE = QLineF(dst.points.last(), src.points.last()).length();
+    const double dSS = QLineF(dst.points.first(), src.points.first()).length();
+    const double dSE = QLineF(dst.points.first(), src.points.last()).length();
+    const double best = std::min({dES, dEE, dSS, dSE});
+    VObject a = dst, b = src;
+    if (best == dES) {}
+    else if (best == dEE) reverseAnchors(b);
+    else if (best == dSS) reverseAnchors(a);
+    else { a = src; b = dst; }
+    a.ensureHandles();
+    b.ensureHandles();
+    const int na = a.points.size(), nb = b.points.size();
+    const bool merge = QLineF(a.points.last(), b.points.first()).length() < 0.5;
+    QPolygonF pts = a.points, in = a.hIn, out = a.hOut;
+    if (merge) out.last() = b.hOut.first() + (a.points.last() - b.points.first());
+    for (int i = merge ? 1 : 0; i < nb; ++i) { pts << b.points[i]; in << b.hIn[i]; out << b.hOut[i]; }
+    AnchorArrays aa(a), ab(b), ad(dst);
+    for (int k = 0; k < 5; ++k) {
+        QVector<double> r;
+        if (aa.v[k]->size() == na && ab.v[k]->size() == nb) {
+            r = *aa.v[k];
+            r << ab.v[k]->mid(merge ? 1 : 0);
+        }
+        *ad.v[k] = r;
+    }
+    dst.points = pts; dst.hIn = in; dst.hOut = out;
+    dst.contours.clear();
+    dst.closed = false;
+    dst.dropTrivialHandles();
+    return true;
 }
 
 }

@@ -38,6 +38,7 @@
 #include <QGuiApplication>
 #include <QPainterPathStroker>
 #include <QtMath>
+#include <functional>
 #include <QDoubleSpinBox>
 #include <QFrame>
 #include <QHBoxLayout>
@@ -99,7 +100,15 @@ Canvas::Canvas(Document *doc, QWidget *parent) : QWidget(parent), m_doc(doc) {
     auto dirty = [this] { m_cacheDirty = true; m_selOutlinesValid = false; if (!m_txApplying) ++m_docRev; update(); };
     connect(doc, &Document::changed, this, &Canvas::onDocChanged);
     connect(doc, &Document::frameChanged, this, dirty);
-    connect(doc, &Document::selectionChanged, this, [this] { m_selOutlinesValid = false; update(); });
+    connect(doc, &Document::selectionChanged, this, [this] {
+        m_selOutlinesValid = false;
+        if (m_nodeOwner && !(m_doc->selection.size() == 1 && m_doc->selection.contains(m_nodeOwner))) {
+            m_nodeOwner = 0;
+            m_nodeSel.clear();
+            m_pointIndex = -1;
+        }
+        update();
+    });
     connect(doc, &Document::structureChanged, this, [this] { m_selOutlinesValid = false; });
     connect(doc, &Document::historyChanged, this, [this] { m_selOutlinesValid = false; });
     connect(doc, &Document::viewSettingsChanged, this, qOverload<>(&QWidget::update));
@@ -237,6 +246,52 @@ static bool canEditPoints(const VObject *o)
     // Existing polygon slices keep editable points; new slices from Insert > Slice
     // are rectangles and use the rectangle transform frame.
     return o->usesPoints();
+}
+
+// Subselection anchors. Rectangles and ellipses show the anchors they would have as a path and
+// become a path when one is dragged (Fireworks ungroups a rectangle the same way).
+static const QString kSubselectHint = QStringLiteral(
+    "Subselection: drag an anchor, handle or segment; Shift-click or drag a marquee to select anchors; "
+    "double-click an anchor for corner/smooth, a segment to add an anchor; Delete removes anchors");
+static bool nodePrimitive(const VObject &o) { return o.type == ObjType::Rect || o.type == ObjType::Ellipse; }
+static bool nodeEditable(const VObject *o) {
+    return o && !o->locked && (canEditPoints(o) || o->type == ObjType::Line || nodePrimitive(*o));
+}
+static QPolygonF editNodes(const VObject &o) {
+    if (o.usesPoints()) return o.points;
+    if (o.type == ObjType::Line) return QPolygonF({o.p1, o.p2});
+    if (nodePrimitive(o)) { VObject c = o; paths::toPath(c); return c.points; }
+    return {};
+}
+static int editNodeCount(const VObject &o) {
+    if (o.usesPoints()) return o.points.size();
+    if (o.type == ObjType::Line) return 2;
+    return nodePrimitive(o) ? int(editNodes(o).size()) : 0;
+}
+// moves the anchors ns (and their handles) by delta from their positions in start
+static void offsetNodes(VObject &o, const VObject &start, const QVector<int> &ns, const QPointF &delta) {
+    if (o.type == ObjType::Line) {
+        for (int i : ns) { if (i == 0) o.p1 = start.p1 + delta; else if (i == 1) o.p2 = start.p2 + delta; }
+        return;
+    }
+    const int n = qMin(o.points.size(), start.points.size());
+    const bool h = start.hIn.size() == start.points.size() && start.hOut.size() == start.points.size()
+                   && o.hIn.size() == o.points.size() && o.hOut.size() == o.points.size();
+    for (int i : ns) {
+        if (i < 0 || i >= n) continue;
+        o.points[i] = start.points[i] + delta;
+        if (h) { o.hIn[i] = start.hIn[i] + delta; o.hOut[i] = start.hOut[i] + delta; }
+    }
+    if (o.isPolygonWeb()) o.rect = o.points.boundingRect();
+}
+static int nearestNode(const QPolygonF &pts, const std::function<QPointF(const QPointF &)> &toV, const QPointF &vp, double radius) {
+    int best = -1;
+    double bd = radius;
+    for (int i = 0; i < pts.size(); ++i) {
+        const double dd = QLineF(toV(pts[i]), vp).length();
+        if (dd < bd) { bd = dd; best = i; }
+    }
+    return best;
 }
 
 
@@ -520,10 +575,13 @@ void Canvas::fitToWindow(bool zoomIn) {
     emit viewChanged();
 }
 
-void Canvas::zoomToRect(const QRectF &r) {
-    if (r.width() <= 0 || r.height() <= 0) return;
-    const double margin = 40;
-    const double z = qMin((width() - margin) / r.width(), (height() - margin) / r.height());
+void Canvas::zoomToRect(const QRectF &rect) {
+    // a horizontal / vertical line (or a point) has a zero extent: fit it on its long axis
+    QRectF r = rect.normalized();
+    const double margin = qBound(0.0, 40.0, qMin(width(), height()) / 4.0);
+    const double zx = r.width() >= 1 ? (width() - margin) / r.width() : 64.0;
+    const double zy = r.height() >= 1 ? (height() - margin) / r.height() : 64.0;
+    const double z = qMin(zx, zy);
     setView(z > 0 ? z : 1, r.center());
 }
 
@@ -534,6 +592,14 @@ void Canvas::actualSize() {
     clampOrigin();
     update();
     emit zoomChanged(m_zoom);
+    emit viewChanged();
+}
+
+void Canvas::centerOn(QPointF c) {
+    m_needFit = false;
+    m_origin = QPointF(width() / 2.0, height() / 2.0) - c * m_zoom;
+    clampOrigin();
+    update();
     emit viewChanged();
 }
 
@@ -726,6 +792,7 @@ void Canvas::paintEvent(QPaintEvent *e) {
 
     p.setRenderHint(QPainter::Antialiasing);
     if (m_doc->grid.show) drawGrid(p);
+    if (appState().pixelGrid) drawPixelGrid(p);
     drawGuides(p, cr);
     if (m_drag != Drag::None && (!m_snapX.isEmpty() || !m_snapY.isEmpty())) {
         // smart guides: thin two-tone lines across the view while snapped
@@ -776,7 +843,8 @@ void Canvas::paintEvent(QPaintEvent *e) {
     }
 
     // hover highlight (red, as in Fireworks)
-    if (appState().prefs.mouseHighlight && m_hoverId && m_drag == Drag::None && !m_doc->selection.contains(m_hoverId)) {
+    const bool hideEdges = appState().hideEdges;   // View > Hide Edges
+    if (!hideEdges && appState().prefs.mouseHighlight && m_hoverId && m_drag == Drag::None && !m_doc->selection.contains(m_hoverId)) {
         if (VObject *o = m_doc->find(m_hoverId)) {
             const bool box = o->type == ObjType::Bitmap || o->type == ObjType::Text;
             const QPainterPath vp = box ? QPainterPath() : t.map(o->shapePath());
@@ -784,43 +852,64 @@ void Canvas::paintEvent(QPaintEvent *e) {
             overlay::halo(p, appState().prefs.highlightColor, [&] { if (box) p.drawRect(vb); else p.drawPath(vp); });
         }
     }
+    // Subselection over an unselected path: its anchors, which can be grabbed right away
+    if (m_hoverId && m_drag == Drag::None && effectiveTool() == Tool::Subselect && !m_doc->selection.contains(m_hoverId)) {
+        if (const VObject *o = m_doc->find(m_hoverId); o && nodeEditable(o)) {
+            const QPolygonF pts = editNodes(*o);
+            if (pts.size() <= 4000)
+                for (const QPointF &q : pts) { const QPointF v = toView(q); overlay::handle(p, QRectF(v.x() - 2.5, v.y() - 2.5, 5, 5), Qt::transparent); }
+        }
+    }
     // selection
     const auto sel = m_doc->selectedObjects();
-    if (!sel.isEmpty()) {
+    // Hide Edges hides the selection outlines and handles, but not the Subselection anchors:
+    // they stay grabbable, so they stay visible (as the hover anchors of unselected paths do).
+    const bool subAnchorsOnly = hideEdges && !sel.isEmpty() && effectiveTool() == Tool::Subselect;
+    if (!sel.isEmpty() && (!hideEdges || subAnchorsOnly)) {
         // keep the selection colour, but give it a contrasting halo (text boxes included). The
         // outlines and their 3 px halo strokes are cached (P9); filling the cached stroke is
         // pixel-identical to stroking with overlay::halo's pen
         const QColor sc = appState().prefs.selectionColor;
         const QColor hc = overlay::haloFor(sc);
-        p.save();
-        for (const SelOutline &so : selectionOutlines(sel, t)) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(hc);
-            p.drawPath(so.halo);
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(sc, 1));
-            if (so.box) p.drawRect(so.vb); else p.drawPath(so.vp);
+        if (!hideEdges) {
+            p.save();
+            for (const SelOutline &so : selectionOutlines(sel, t)) {
+                p.setPen(Qt::NoPen);
+                p.setBrush(hc);
+                p.drawPath(so.halo);
+                p.setBrush(Qt::NoBrush);
+                p.setPen(QPen(sc, 1));
+                if (so.box) p.drawRect(so.vb); else p.drawPath(so.vp);
+            }
+            p.restore();
         }
-        p.restore();
         Tool tool = effectiveTool();
-        if (tool == Tool::Subselect && sel.size() == 1 && (canEditPoints(sel[0]) || sel[0]->type == ObjType::Line)) {
-            QPolygonF pts = canEditPoints(sel[0]) ? sel[0]->points : QPolygonF({sel[0]->p1, sel[0]->p2});
-            const VObject *so = sel[0];
-            if (so->type == ObjType::Path && m_pointIndex >= 0 && m_pointIndex < pts.size() && m_pointIndex < so->hIn.size()) {
-                // Bezier handles of the selected node
-                QPointF v = toView(pts[m_pointIndex]);
-                for (const QPointF &h : {so->hIn[m_pointIndex], so->hOut[m_pointIndex]}) {
-                    if (QLineF(h, pts[m_pointIndex]).length() < 1e-6) continue;
-                    QPointF hv = toView(h);
-                    overlay::halo(p, appState().prefs.selectionColor, [&] { p.drawLine(v, hv); });
-                    overlay::handle(p, QRectF(hv.x() - 3, hv.y() - 3, 6, 6), appState().prefs.selectionColor, true);
+        const VObject *nt = tool == Tool::Subselect ? nodeTarget() : nullptr;
+        if (nt) {
+            // Subselection: hollow squares = anchors, filled (larger) squares = selected anchors,
+            // round handles = the Bezier handles of the selected anchors
+            const QPolygonF pts = editNodes(*nt);
+            const QVector<int> ns = selectedNodes();
+            QVector<bool> on(pts.size(), false);
+            for (int i : ns) on[i] = true;
+            const QColor nc = appState().prefs.selectionColor;
+            if (nt->type == ObjType::Path && nt->hIn.size() == pts.size() && nt->hOut.size() == pts.size()) {
+                for (int i : ns) {
+                    const QPointF v = toView(pts[i]);
+                    for (const QPointF &h : {nt->hIn[i], nt->hOut[i]}) {
+                        if (QLineF(h, pts[i]).length() < 1e-6) continue;
+                        const QPointF hv = toView(h);
+                        overlay::halo(p, nc, [&] { p.drawLine(v, hv); });
+                        overlay::handle(p, QRectF(hv.x() - 3, hv.y() - 3, 6, 6), nc, true);
+                    }
                 }
             }
             for (int i = 0; i < pts.size(); ++i) {
-                QPointF v = toView(pts[i]);
-                overlay::handle(p, QRectF(v.x() - 3, v.y() - 3, 6, 6), i == m_pointIndex ? appState().prefs.selectionColor : QColor(Qt::white));
+                const QPointF v = toView(pts[i]);
+                if (on[i]) overlay::handle(p, QRectF(v.x() - 3.5, v.y() - 3.5, 7, 7), sc);
+                else overlay::handle(p, QRectF(v.x() - 3, v.y() - 3, 6, 6), Qt::transparent);
             }
-        } else if (toolIsTransform(tool) && ensureTransform()) {
+        } else if (!hideEdges && toolIsTransform(tool) && ensureTransform()) {
             // transform box: corners, edge midpoints and the centre of rotation
             QPolygonF qv;
             for (int i = 0; i < 4; ++i) qv << transformHandleView(i);
@@ -840,20 +929,32 @@ void Canvas::paintEvent(QPaintEvent *e) {
                 p.drawLine(c - QPointF(0, 7), c + QPointF(0, 7));
             }
         } else if (toolIsSelect(tool) || tool == Tool::Subselect) {
-            QRectF b = m_doc->selectionBounds();
-            if (sel.size() > 1) {
-                const QRectF vb = t.mapRect(b);
-                overlay::halo(p, appState().prefs.selectionColor, [&] { p.drawRect(vb); }, Qt::DashLine);
+            if (!hideEdges) {
+                QRectF b = m_doc->selectionBounds();
+                if (sel.size() > 1) {
+                    const QRectF vb = t.mapRect(b);
+                    overlay::halo(p, appState().prefs.selectionColor, [&] { p.drawRect(vb); }, Qt::DashLine);
+                }
+                p.setRenderHint(QPainter::Antialiasing, false);
+                for (const QRectF &h : handleRects(b)) overlay::handle(p, h);
+                p.setRenderHint(QPainter::Antialiasing, true);
             }
-            p.setRenderHint(QPainter::Antialiasing, false);
-            for (const QRectF &h : handleRects(b)) overlay::handle(p, h);
-            p.setRenderHint(QPainter::Antialiasing, true);
+            if (tool == Tool::Subselect) {
+                // a selected group (or several objects): the anchors of its paths, which
+                // Subselection grabs directly
+                for (VObject *so : sel) so->forEachNested([&](VObject &c) {
+                    if (c.type == ObjType::Group || !c.visible || !nodeEditable(&c)) return;
+                    const QPolygonF pts = editNodes(c);
+                    if (pts.size() > 4000) return;
+                    for (const QPointF &q : pts) { const QPointF v = toView(q); overlay::handle(p, QRectF(v.x() - 2.5, v.y() - 2.5, 5, 5), Qt::transparent); }
+                });
+            }
         }
     }
     // fill handles. Gradients: circle = start (moves the whole gradient), squares = end and second
     // axis. Patterns (Fireworks style): circle = centre (moves the tile), two square-ended bars =
     // the tile's x and y axes (drag an end to scale / skew / turn that axis, a bar to turn both)
-    if (VObject *g = gradientTarget()) {
+    if (VObject *g = hideEdges ? nullptr : gradientTarget()) {
         QPointF hd[3];
         fills::fillHandles(*g, hd);
         const QPointF a = toView(hd[0]), b = toView(hd[1]), c = toView(hd[2]);
@@ -870,7 +971,7 @@ void Canvas::paintEvent(QPaintEvent *e) {
         if (second) overlay::handle(p, QRectF(c.x() - cs / 2, c.y() - cs / 2, cs, cs), appState().prefs.selectionColor);
     }
     // Auto Shape diamonds (yellow, Fireworks style)
-    if (VObject *o = autoShapeTarget()) {
+    if (VObject *o = hideEdges ? nullptr : autoShapeTarget()) {
         p.setRenderHint(QPainter::Antialiasing, true);
         for (const autoshape::Handle &h : autoshape::handles(*o)) {
             const QPointF c = toView(o->hasXform() ? o->xform.map(h.pos) : h.pos);
@@ -2452,16 +2553,32 @@ void Canvas::finishPixelPerfect(VObject *o) {
     p.setOpacity(as.toolOpacity / 100.0);
     p.setCompositionMode(m_ppErase ? QPainter::CompositionMode_DestinationOut
                                    : toComposition(BlendMode(qBound(0, as.toolBlend, int(BlendMode::Exclusion)))));
+    // Full opacity, Normal blend, opaque colour: SourceOver / DestinationOut replace the pixel
+    // (with the colour, or with transparent when erasing), so write it straight into the scanline.
+    const QRgb ppPremul = m_ppColor.rgba();
+    const bool direct = as.toolOpacity >= 100 && (m_ppErase || (BlendMode(qBound(0, as.toolBlend, int(BlendMode::Exclusion))) == BlendMode::Normal
+                                                              && qAlpha(ppPremul) == 255))
+                        && img.format() == QImage::Format_ARGB32_Premultiplied;
+    auto alphaAt = [](const QImage &im, const QPoint &q) -> int {
+        if (im.format() == QImage::Format_ARGB32_Premultiplied || im.format() == QImage::Format_ARGB32 || im.format() == QImage::Format_RGB32)
+            return qAlpha(reinterpret_cast<const QRgb *>(im.constScanLine(q.y()))[q.x()]);
+        return qAlpha(im.pixel(q));
+    };
     QSet<quint64> done;
     for (const QPoint &q : seq) {
         if (!img.rect().contains(q)) continue;
         const quint64 key = (quint64(quint32(q.x())) << 32) | quint32(q.y());
         if (done.contains(key)) continue;   // a stroke crossing itself paints each pixel once
         done.insert(key);
-        if (!clip.isNull() && qAlpha(clip.pixel(q)) < 128) continue;
-        if (m_ppErase) { p.fillRect(QRect(q, QSize(1, 1)), Qt::black); continue; }
-        if (as.preserveTransparency && qAlpha(base.pixel(q)) == 0) continue;
-        p.fillRect(QRect(q, QSize(1, 1)), m_ppColor);
+        if (!clip.isNull() && alphaAt(clip, q) < 128) continue;
+        if (m_ppErase) {
+            if (direct) reinterpret_cast<QRgb *>(img.scanLine(q.y()))[q.x()] = 0;
+            else p.fillRect(QRect(q, QSize(1, 1)), Qt::black);
+            continue;
+        }
+        if (as.preserveTransparency && alphaAt(base, q) == 0) continue;
+        if (direct) reinterpret_cast<QRgb *>(img.scanLine(q.y()))[q.x()] = ppPremul;
+        else p.fillRect(QRect(q, QSize(1, 1)), m_ppColor);
     }
     p.end();
     o->image = img;
@@ -2687,6 +2804,31 @@ void Canvas::drawGrid(QPainter &p) {
     p.restore();
 }
 
+// View > Pixel Grid: a subtle 1 px grid over the visible part of the canvas, only once each
+// document pixel is at least 8 screen px (800%).
+void Canvas::drawPixelGrid(QPainter &p) {
+    if (m_zoom < 8.0) return;
+    const DocState &s = m_doc->s;
+    const QRectF vis = QRectF(toDoc(QPointF(0, 0)), toDoc(QPointF(width(), height()))).intersected(QRectF(0, 0, s.width, s.height));
+    if (vis.isEmpty()) return;
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    const QPointF tl = toView(vis.topLeft()), br = toView(vis.bottomRight());
+    QVector<QLineF> &lines = m_pixelGridLines;   // reused across paints
+    lines.clear();
+    for (qint64 v = qMax<qint64>(1, qint64(std::ceil(vis.left()))); v < vis.right() && v < s.width; ++v) {
+        const double x = std::round(toView(QPointF(double(v), 0)).x());
+        lines << QLineF(x, tl.y(), x, br.y());
+    }
+    for (qint64 v = qMax<qint64>(1, qint64(std::ceil(vis.top()))); v < vis.bottom() && v < s.height; ++v) {
+        const double y = std::round(toView(QPointF(0, double(v))).y());
+        lines << QLineF(tl.x(), y, br.x(), y);
+    }
+    p.setPen(QPen(QColor(128, 128, 128, 90), 0));
+    p.drawLines(lines);
+    p.restore();
+}
+
 void Canvas::drawGuides(QPainter &p, const QRectF &cr) {
     const GuideSettings &g = m_doc->guides;
     p.save();
@@ -2747,6 +2889,11 @@ double Canvas::snapCoord(double v, bool xAxis, double *moved, bool smart, double
     if (m_doc->guides.snap && m_doc->guides.show)
         for (double gpos : xAxis ? m_doc->guides.v : m_doc->guides.h)
             if (qAbs(gpos - v) < bestD || (!hit && qAbs(gpos - v) <= bestD)) { best = gpos; bestD = qAbs(gpos - v); hit = true; }
+    if (!hit && appState().snapToPixel) {
+        // View > Snap to Pixel: whole pixels, unless the grid, a guide or a smart target applies
+        const double c = std::round(v);
+        if (qAbs(c - v) <= bestD) { best = c; bestD = qAbs(c - v); hit = true; }
+    }
     if (smart) {
         // canvas edges / centre and other objects: a fixed distance on screen, whatever the zoom
         smartTargets();
@@ -2969,40 +3116,7 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
         m_rubber = QRectF(d, d);
         return;
     case Tool::Pointer: case Tool::SelectBehind: case Tool::Scale: case Tool::Skew: case Tool::Distort: case Tool::Perspective: case Tool::Subselect: {
-        if (tool == Tool::Subselect) {
-            VObject *o = m_doc->singleSelected();
-            if (o && (canEditPoints(o) || o->type == ObjType::Line)) {
-                QPolygonF pts = canEditPoints(o) ? o->points : QPolygonF({o->p1, o->p2});
-                // handles of the selected node first (they may sit on top of other nodes)
-                if (o->type == ObjType::Path && m_pointIndex >= 0 && m_pointIndex < o->hIn.size()) {
-                    const QPointF hs[2] = {o->hIn[m_pointIndex], o->hOut[m_pointIndex]};
-                    for (int side = 1; side >= 0; --side)
-                        if (QLineF(hs[side], o->points[m_pointIndex]).length() > 1e-6 && QLineF(toView(hs[side]), e->position()).length() < 6) {
-                            m_handleSide = side;
-                            const QPointF other = hs[1 - side];
-                            m_handleMirror = QLineF(other, o->points[m_pointIndex]).length() > 1e-6;
-                            m_handleFresh = false;
-                            m_drag = Drag::HandleEdit;
-                            return;
-                        }
-                }
-                for (int i = 0; i < pts.size(); ++i)
-                    if (QLineF(toView(pts[i]), e->position()).length() < 6) {
-                        m_pointIndex = i;
-                        if (o->type == ObjType::Path && (e->modifiers() & Qt::AltModifier)) {
-                            // Alt-drag a node: pull out symmetric curve handles
-                            o->ensureHandles();
-                            o->hIn[i] = o->hOut[i] = o->points[i];
-                            m_handleSide = 1;
-                            m_handleMirror = true;
-                            m_handleFresh = true;
-                            m_drag = Drag::HandleEdit;
-                        } else m_drag = Drag::PointEdit;
-                        update();
-                        return;
-                    }
-            }
-        }
+        if (tool == Tool::Subselect && subselectPress(e, d)) return;
         int h = toolIsSelect(tool) ? handleAt(e->position()) : -1;
         if (h >= 0) {
             m_handle = h;
@@ -3045,6 +3159,7 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
             }
             if (m_doc->curLayer != layer) { m_doc->curLayer = layer; m_doc->notifyStructure(); }
             m_pointIndex = -1;
+            if (tool == Tool::Subselect && nodeEditable(m_doc->find(hit))) status(kSubselectHint);
             m_drag = m_doc->selection.contains(hit) ? Drag::Move : Drag::None;
             m_startBounds = m_doc->selectionBounds();
             m_moveApplied = QPointF();
@@ -3273,6 +3388,9 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
             if (int w = m_doc->webLayer(); w >= 0 && m_doc->s.layers[w].locked) { status(QStringLiteral("The Web Layer is locked")); return; }
             if (!appState().webLayerVisible) { appState().webLayerVisible = true; appState().notifyOptions(); }
         }
+        // Pen on the selected path (Fireworks): a segment gets a new anchor, a smooth anchor becomes
+        // a corner, a corner anchor is deleted
+        if (tool == Tool::Pen && m_penPts.isEmpty() && penEditPath(e->position(), d)) return;
         m_penTool = tool;
         if (m_penPts.size() > 2 && QLineF(toView(m_penPts.first()), e->position()).length() < 7) { finishPen(true); return; }
         if (m_penIn.size() != m_penPts.size()) { m_penIn = m_penPts; m_penOut = m_penPts; }
@@ -3390,7 +3508,7 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
             int gi = -1;
             if (guideAt(e->position(), &vert, &gi) && handleAt(e->position()) < 0) { setCursor(vert ? Qt::SplitHCursor : Qt::SplitVCursor); return; }
         }
-        quint64 h = (toolIsSelect(tool) || tool == Tool::Subselect || toolIsTransform(tool)) ? hitObject(d, false) : 0;
+        quint64 h = (toolIsSelect(tool) || toolIsTransform(tool)) ? hitObject(d, false) : tool == Tool::Subselect ? pickObject(d, true) : 0;
         if (toolIsTransform(tool)) {
             const int th = transformHandleAt(e->position(), nullptr);
             static const Qt::CursorShape shapes[8] = {Qt::SizeFDiagCursor, Qt::SizeBDiagCursor, Qt::SizeFDiagCursor, Qt::SizeBDiagCursor,
@@ -3632,7 +3750,8 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
         return;
     }
     case Drag::HandleEdit: {
-        VObject *o = m_doc->singleSelected();
+        if (!m_moved) return;   // a click leaves the handles alone
+        VObject *o = nodeTarget();
         if (!o || o->type != ObjType::Path || m_pointIndex < 0 || m_pointIndex >= o->points.size()) return;
         o->ensureHandles();
         const QPointF a = o->points[m_pointIndex];
@@ -3766,18 +3885,19 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
         return;
     }
     case Drag::PointEdit: {
-        VObject *o = m_doc->singleSelected();
-        if (!o) return;
-        if (o->type == ObjType::Path && m_pointIndex < o->points.size()) {
-            const QPointF delta = d - o->points[m_pointIndex];
-            o->points[m_pointIndex] = d;
-            if (m_pointIndex < o->hIn.size()) o->hIn[m_pointIndex] += delta;
-            if (m_pointIndex < o->hOut.size()) o->hOut[m_pointIndex] += delta;
-        } else if (canEditPoints(o) && m_pointIndex < o->points.size()) {
-            o->points[m_pointIndex] = d;
-            if (o->isPolygonWeb()) o->rect = o->points.boundingRect();
+        // Shift held at the press added / toggled the anchor: it only constrains to 45 degrees
+        // once it has been released and pressed again during the drag.
+        if (!(e->modifiers() & Qt::ShiftModifier)) m_nodeShiftFree = true;
+        if (!m_moved) return;   // a click only selects the anchor
+        VObject *o = nodeTarget();
+        if (!o || o->id != m_nodeOwner) return;
+        if (m_nodeConvert) {
+            // the rectangle / ellipse becomes a path now (as in Fireworks)
+            *o = m_nodeStart;
+            m_nodeConvert = false;
         }
-        else if (o->type == ObjType::Line) (m_pointIndex == 0 ? o->p1 : o->p2) = d;
+        if (shift && m_nodeShiftFree) d = constrain45(m_nodeGrabStart, d);
+        offsetNodes(*o, m_nodeStart, m_nodeSel, d - m_nodeGrabStart);
         m_doc->notifyChanged();
         return;
     }
@@ -3939,6 +4059,9 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e) {
     }
     case Drag::PointEdit:
         if (m_moved) m_doc->commit(QStringLiteral("Edit Points"));
+        else if (m_nodeToggleOff >= 0) { m_nodeSel.removeAll(m_nodeToggleOff); update(); }
+        m_nodeToggleOff = -1;
+        m_nodeConvert = false;
         break;
     case Drag::PenHandle:
         break;
@@ -3948,10 +4071,18 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e) {
     case Drag::RedrawPath:
         finishRedrawPath();
         break;
-    case Drag::HandleEdit:
-        if (VObject *o = m_doc->singleSelected()) o->dropTrivialHandles();
-        m_doc->commit(QStringLiteral("Edit Points"));
+    case Drag::HandleEdit: {
+        VObject *o = nodeTarget();
+        if (m_moved) {
+            if (o) o->dropTrivialHandles();
+            m_doc->commit(QStringLiteral("Edit Points"));
+        } else if (m_nodeAltClick && o && paths::setPointSmooth(*o, m_pointIndex, false)) {
+            m_doc->commit(QStringLiteral("Edit Points"));   // Alt-click a smooth anchor: corner
+        }
+        m_nodeAltClick = false;
+        update();
         break;
+    }
     case Drag::ShapeHandle:
         if (m_moved) m_doc->commit(QStringLiteral("Edit Auto Shape"));
         m_shapeHandle = -1;
@@ -3984,6 +4115,7 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e) {
         m_doc->commit(effectiveTool() == Tool::ReshapeArea ? QStringLiteral("Reshape Area") : QStringLiteral("Freeform"));
         break;
     case Drag::RubberBand: {
+        if (effectiveTool() == Tool::Subselect && subselectMarquee()) { update(); break; }
         QSet<quint64> s = (m_mods & Qt::ShiftModifier) ? m_doc->selection : QSet<quint64>();
         const auto &f = m_doc->s.frames[m_doc->curFrame];
         if (const VObject *g = m_doc->enteredGroup ? m_doc->find(m_doc->enteredGroup) : nullptr) {
@@ -4214,6 +4346,26 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent *e) {
     }
     if (tool == Tool::Crop && m_cropActive && m_crop.contains(d)) { applyCrop(); return; }
     if (tool == Tool::ExportArea && m_areaActive && QRectF(m_area).contains(d)) { m_drag = Drag::None; requestAreaExport(); return; }
+    if (tool == Tool::Subselect) {
+        if (VObject *o = nodeTarget(); o && o->type == ObjType::Path) {
+            // double-click an anchor: corner <-> smooth; a segment: a new anchor there
+            const quint64 id = o->id;
+            const int i = nearestNode(o->points, [this](const QPointF &q) { return toView(q); }, e->position(), 6);
+            if (i >= 0) {
+                m_drag = Drag::None;
+                if (paths::setPointSmooth(*o, i, !paths::isSmoothPoint(*o, i))) m_doc->commit(QStringLiteral("Edit Points"));
+                setSelectedNodes(id, {i});
+                return;
+            }
+            const int at = paths::insertPointNear(*o, d, 4.0 / m_zoom);
+            if (at >= 0) {
+                m_drag = Drag::None;
+                m_doc->commit(QStringLiteral("Add Point"));
+                setSelectedNodes(id, {at});
+                return;
+            }
+        }
+    }
     if (toolIsSelect(tool) || tool == Tool::Subselect) {
         quint64 hit = pickObject(d, tool == Tool::Subselect);
         VObject *o = hit ? m_doc->find(hit) : nullptr;
@@ -4314,11 +4466,11 @@ void Canvas::dropEvent(QDropEvent *e) {
         if (brand::isNativeDocumentPath(path)) { documents << path; continue; }
         QFile pf(path);
         if (!pf.open(QIODevice::ReadOnly)) continue;
-        const QByteArray data = pf.readAll();
+        const QByteArray fileData = pf.readAll();
         pf.close();
         if (!flattened) {
             QStringList notes;
-            const int added = dropAsImportedObjects(m_doc, data, path, docPt + QPointF(n * 12, n * 12), sel, &notes);
+            const int added = dropAsImportedObjects(m_doc, fileData, path, docPt + QPointF(n * 12, n * 12), sel, &notes);
             // LIB-16: only a drop that actually added objects counts; 0 (every layer hidden / web)
             // falls through to the flattened bitmap path, and is ignored if that yields nothing.
             if (added > 0) {
@@ -4329,7 +4481,7 @@ void Canvas::dropEvent(QDropEvent *e) {
         }
         ImageSeq seq;
         QString err;
-        if (!ImageIO::readData(data, path, seq, &err) || seq.frames.isEmpty()) continue;
+        if (!ImageIO::readData(fileData, path, seq, &err) || seq.frames.isEmpty()) continue;
         VObject o;
         o.id = m_doc->newId();
         o.type = ObjType::Bitmap;
@@ -4464,6 +4616,12 @@ bool Canvas::event(QEvent *e) {
                 return true;
             }
         }
+        // Subselection: Delete / Backspace remove the selected anchors, not the whole object
+        if ((k->key() == Qt::Key_Delete || k->key() == Qt::Key_Backspace) && !(k->modifiers() & ~Qt::KeypadModifier)
+            && effectiveTool() == Tool::Subselect && !selectedNodes().isEmpty()) {
+            e->accept();
+            return true;
+        }
     }
     return QWidget::event(e);
 }
@@ -4491,6 +4649,9 @@ void Canvas::keyPressEvent(QKeyEvent *e) {
         if (!m_penPts.isEmpty()) { finishPen(false); return; }
         if (!m_poly.isEmpty()) { finishPolyLasso(); return; }
     }
+    if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && !(e->modifiers() & ~Qt::KeypadModifier)
+        && effectiveTool() == Tool::Subselect && deleteSelectedNodes())
+        return;
     if (!m_poly.isEmpty() && sm.matches(QStringLiteral("canvas.removeLastPoint"), e)) {
         m_poly.removeLast();
         update();
@@ -4538,6 +4699,9 @@ void Canvas::keyReleaseEvent(QKeyEvent *e) {
         return;
     }
     if (e->key() == Qt::Key_Alt && m_altHeld) { m_altHeld = false; updateCursor(); }
+    // Subselection: Shift held at the press only added / toggled the anchor; once it is released,
+    // pressing it again constrains the anchor drag to 45 degrees, even without moving the mouse.
+    if (e->key() == Qt::Key_Shift && !e->isAutoRepeat() && m_drag == Drag::PointEdit) m_nodeShiftFree = true;
     if (tempPanKey && !e->isAutoRepeat()) {
         m_space = false;
         if (m_drag == Drag::Pan) m_drag = Drag::None;
@@ -4564,6 +4728,18 @@ void Canvas::nudge(QPointF d) {
         m_doc->moveSelection(d);
         update();
         return;
+    }
+    if (t == Tool::Subselect) {
+        // the selected anchors only
+        VObject *o = nodeTarget();
+        const QVector<int> ns = selectedNodes();
+        if (o && !ns.isEmpty()) {
+            if (nodePrimitive(*o)) paths::toPath(*o);
+            const VObject start = *o;
+            offsetNodes(*o, start, ns, d);
+            m_doc->commit(QStringLiteral("Edit Points"));
+            return;
+        }
     }
     auto objs = m_doc->selectedEditable();
     if (objs.isEmpty()) return;
@@ -4716,7 +4892,7 @@ static QVector<double> remapPolyValues(const QPolygonF &raw, const QVector<doubl
     // Douglas-Peucker keeps a subset of the raw vertices; match by pointer-identity of points.
     QHash<quint64, double> at;
     auto key = [](const QPointF &p) {
-        return (quint64(qint32(qRound(p.x() * 64))) << 32) ^ quint32(qint32(qRound(p.y() * 64)));
+        return (quint64(qRound(p.x() * 64)) << 32) ^ quint32(qRound(p.y() * 64));
     };
     for (int i = 0; i < raw.size(); ++i) at[key(raw[i])] = vals[i];
     out.reserve(simp.size());
@@ -5065,3 +5241,302 @@ void Canvas::contextMenuEvent(QContextMenuEvent *e) {
     e->accept();
     emit contextMenuRequested(e->globalPos());
 }
+
+
+// ---------------------------------------------------------------- Subselection anchors
+VObject *Canvas::nodeTarget() const {
+    if (m_doc->selection.size() != 1) return nullptr;
+    const QVector<VObject *> ed = m_doc->selectedEditable();   // not locked, not on a locked layer
+    return ed.size() == 1 && nodeEditable(ed[0]) ? ed[0] : nullptr;
+}
+
+QVector<int> Canvas::selectedNodes() const {
+    const VObject *o = nodeTarget();
+    if (!o || o->id != m_nodeOwner || m_nodeSel.isEmpty()) return {};
+    const int n = editNodeCount(*o);
+    QVector<int> out;
+    for (int i : m_nodeSel) if (i >= 0 && i < n && !out.contains(i)) out << i;
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void Canvas::setSelectedNodes(quint64 id, const QVector<int> &nodes) {
+    if (!m_doc->find(id)) return;
+    if (!(m_doc->selection.size() == 1 && m_doc->selection.contains(id))) m_doc->selectOnly(id);
+    m_nodeOwner = id;
+    m_nodeSel = nodes;
+    m_pointIndex = nodes.isEmpty() ? -1 : nodes.last();
+    update();
+}
+
+void Canvas::startNodeDrag(VObject *o, int grabbed) {
+    status(kSubselectHint);
+    m_nodeStart = *o;
+    m_nodeConvert = nodePrimitive(*o);
+    if (m_nodeConvert) paths::toPath(m_nodeStart);
+    const QPolygonF pts = editNodes(m_nodeStart);
+    m_nodeGrabStart = grabbed >= 0 && grabbed < pts.size() ? pts[grabbed] : QPointF();
+    m_pointIndex = grabbed;
+    m_nodeShiftFree = !(m_mods & Qt::ShiftModifier);
+    m_drag = Drag::PointEdit;
+    update();
+}
+
+// Subselection press. Order: the Bezier handles of the selected anchors, the anchors of the
+// selected object, its segments, then the anchors of the selected group's members and of the
+// object under the pointer (so a click on an anchor grabs it at once). False: the ordinary
+// object pick / marquee follows.
+bool Canvas::subselectPress(QMouseEvent *e, const QPointF &d) {
+    const QPointF vp = e->position();
+    const bool shift = e->modifiers() & Qt::ShiftModifier;
+    const bool alt = e->modifiers() & Qt::AltModifier;
+    const double radius = 6;      // view px, as the Pointer's handles
+    const double segRadius = 4;
+    const auto toV = [this](const QPointF &q) { return toView(q); };
+    m_nodeToggleOff = -1;
+    m_nodeConvert = false;
+    m_nodeAltClick = false;
+    m_rubberNodeOwner = 0;
+    m_rubberNodeBase.clear();
+
+    auto grabNode = [&](VObject *o, int i, bool keepOthers) {
+        QVector<int> sel = keepOthers ? selectedNodes() : QVector<int>();
+        if (o->type == ObjType::Path && alt) {
+            // Alt-drag an anchor: pull out new symmetric handles; Alt-click a smooth anchor: corner
+            m_nodeOwner = o->id;
+            m_nodeSel = {i};
+            m_pointIndex = i;
+            m_handleSide = 1;
+            m_handleMirror = true;
+            m_handleFresh = true;
+            m_nodeAltClick = paths::isSmoothPoint(*o, i);
+            m_drag = Drag::HandleEdit;
+            update();
+            return;
+        }
+        if (shift) {
+            if (sel.contains(i)) m_nodeToggleOff = i;   // deselected on release unless dragged
+            else sel << i;
+        } else if (!sel.contains(i)) {
+            sel = {i};
+        }
+        m_nodeOwner = o->id;
+        m_nodeSel = sel;
+        startNodeDrag(o, i);
+    };
+
+    VObject *o = nodeTarget();
+    if (o) {
+        const QVector<int> sel = selectedNodes();
+        // 1. Bezier handles of the selected anchors (they may sit on top of other anchors)
+        if (o->type == ObjType::Path && o->hIn.size() == o->points.size() && o->hOut.size() == o->points.size()) {
+            for (int i : sel)
+                for (int side = 1; side >= 0; --side) {
+                    const QPointF h = side ? o->hOut[i] : o->hIn[i];
+                    if (QLineF(h, o->points[i]).length() <= 1e-6 || QLineF(toView(h), vp).length() >= radius) continue;
+                    const QPointF other = side ? o->hIn[i] : o->hOut[i];
+                    m_pointIndex = i;
+                    m_handleSide = side;
+                    m_handleMirror = QLineF(other, o->points[i]).length() > 1e-6;
+                    m_handleFresh = false;
+                    m_drag = Drag::HandleEdit;
+                    return true;
+                }
+        }
+        // 2. its anchors
+        const QPolygonF pts = editNodes(*o);
+        if (const int i = nearestNode(pts, toV, vp, radius); i >= 0) {
+            grabNode(o, i, true);
+            return true;
+        }
+        // 3. its segments: Alt-click adds an anchor, a drag moves the segment's two anchors
+        if (o->type == ObjType::Path || nodePrimitive(*o)) {
+            VObject pathForm = *o;
+            if (nodePrimitive(pathForm)) paths::toPath(pathForm);
+            int seg = -1;
+            double t = 0, dist = 1e300;
+            if (paths::nearestSegment(pathForm, d, &seg, &t, &dist) && dist * m_zoom <= segRadius && seg >= 0) {
+                if (alt && o->type == ObjType::Path) {
+                    const quint64 id = o->id;
+                    const int at = paths::insertPointNear(*o, d, (segRadius + 0.5) / m_zoom);
+                    if (at >= 0) {
+                        m_doc->commit(QStringLiteral("Add Point"));
+                        setSelectedNodes(id, {at});
+                        m_drag = Drag::None;
+                        return true;
+                    }
+                }
+                const int j = paths::nextInContour(pathForm, seg);
+                QVector<int> ns = shift ? sel : QVector<int>();
+                for (int k : {seg, j}) if (k >= 0 && !ns.contains(k)) ns << k;
+                m_nodeOwner = o->id;
+                m_nodeSel = ns;
+                startNodeDrag(o, seg);
+                return true;
+            }
+        }
+    }
+    // 4. anchors of the selected objects' members and of the object under the pointer
+    QVector<VObject *> cands;
+    if (const quint64 hit = pickObject(d, true)) {
+        VObject *h = m_doc->find(hit);
+        if (h && h != o && nodeEditable(h)) cands << h;
+    }
+    for (VObject *so : m_doc->selectedEditable())
+        so->forEachNested([&](VObject &c) {
+            if (&c != o && c.type != ObjType::Group && c.visible && nodeEditable(&c) && !cands.contains(&c)) cands << &c;
+        });
+    for (VObject *c : cands) {
+        const int i = nearestNode(editNodes(*c), toV, vp, radius);
+        if (i < 0) continue;
+        int layer = 0;
+        m_doc->find(c->id, &layer);
+        if (m_doc->s.layers[layer].locked) continue;
+        m_doc->selectOnly(c->id);
+        if (m_doc->curLayer != layer) { m_doc->curLayer = layer; m_doc->notifyStructure(); }
+        grabNode(c, i, false);
+        return true;
+    }
+    // 5. a marquee may pick the anchors of the object shown
+    if (o) {
+        m_rubberNodeOwner = o->id;
+        if (shift) m_rubberNodeBase = selectedNodes();
+    }
+    return false;
+}
+
+// Subselection marquee: the anchors inside it, of the object whose anchors were shown or of the
+// only editable object it touches; otherwise the objects it touches, group members included.
+bool Canvas::subselectMarquee() {
+    const QRectF r = m_rubber.normalized();
+    if (r.width() * m_zoom <= 1 && r.height() * m_zoom <= 1) return false;
+    const bool shift = m_mods & Qt::ShiftModifier;
+    auto inside = [&](const VObject &o) {
+        QVector<int> v;
+        const QPolygonF pts = editNodes(o);
+        for (int i = 0; i < pts.size(); ++i) if (r.contains(pts[i])) v << i;
+        return v;
+    };
+    auto pickNodes = [&](VObject *o, QVector<int> v, const QVector<int> &base) {
+        for (int i : base) if (!v.contains(i)) v << i;
+        std::sort(v.begin(), v.end());
+        int layer = 0;
+        m_doc->find(o->id, &layer);
+        m_doc->selectOnly(o->id);
+        if (m_doc->curLayer != layer) { m_doc->curLayer = layer; m_doc->notifyStructure(); }
+        setSelectedNodes(o->id, v);
+    };
+    if (VObject *o = m_rubberNodeOwner ? m_doc->find(m_rubberNodeOwner) : nullptr; o && nodeEditable(o)) {
+        const QVector<int> v = inside(*o);
+        if (!v.isEmpty()) { pickNodes(o, v, m_rubberNodeBase); return true; }
+    }
+    QVector<VObject *> leaves;
+    std::function<void(QVector<VObject> &)> walk = [&](QVector<VObject> &v) {
+        for (VObject &o : v) {
+            if (!o.visible || o.locked) continue;
+            if (o.type == ObjType::Group) { walk(o.children); continue; }
+            if (r.intersects(o.bounds())) leaves << &o;
+        }
+    };
+    auto &f = m_doc->s.frames[m_doc->curFrame];
+    if (VObject *g = m_doc->enteredGroup ? m_doc->find(m_doc->enteredGroup) : nullptr) walk(g->children);
+    else
+        for (int li = 0; li < f.layers.size(); ++li)
+            if (m_doc->s.layers[li].visible && !m_doc->s.layers[li].locked) walk(f.layers[li]);
+    if (!shift && leaves.size() == 1 && nodeEditable(leaves[0])) {
+        const QVector<int> v = inside(*leaves[0]);
+        if (!v.isEmpty()) { pickNodes(leaves[0], v, {}); return true; }
+    }
+    QSet<quint64> s = shift ? m_doc->selection : QSet<quint64>();
+    for (VObject *o : leaves) s.insert(o->id);
+    m_doc->setSelection(s);
+    return true;
+}
+
+bool Canvas::deleteSelectedNodes() {
+    VObject *o = nodeTarget();
+    const QVector<int> ns = selectedNodes();
+    if (!o || ns.isEmpty()) return false;
+    bool keep = true;
+    if (o->type == ObjType::Line) keep = false;   // a line without one of its two ends is nothing
+    else if (o->isPolygonWeb()) {
+        if (o->points.size() - ns.size() < 3) keep = false;
+        else {
+            for (int k = ns.size() - 1; k >= 0; --k) o->points.remove(ns[k]);
+            o->rect = o->points.boundingRect();
+        }
+    } else {
+        if (nodePrimitive(*o)) paths::toPath(*o);
+        keep = paths::deletePoints(*o, ns);
+    }
+    m_nodeSel.clear();
+    m_pointIndex = -1;
+    if (!keep) m_doc->deleteSelection();
+    m_doc->commit(QStringLiteral("Delete Points"));
+    update();
+    return true;
+}
+
+bool Canvas::setNodesSmooth(bool smooth) {
+    int changed = 0;
+    VObject *t = nodeTarget();
+    const QVector<int> ns = selectedNodes();
+    if (t && t->type == ObjType::Path && !ns.isEmpty()) {
+        for (int i : ns) changed += paths::setPointSmooth(*t, i, smooth);
+    } else {
+        for (VObject *o : m_doc->selectedEditable())
+            if (o->type == ObjType::Path && !o->textOnPath)
+                for (int i = 0; i < o->points.size(); ++i) changed += paths::setPointSmooth(*o, i, smooth);
+    }
+    if (!changed) return false;
+    m_doc->commit(smooth ? QStringLiteral("Smooth Points") : QStringLiteral("Corner Points"));
+    update();
+    return true;
+}
+
+bool Canvas::openSelectedPath() {
+    VObject *t = nodeTarget();
+    const QVector<int> ns = selectedNodes();
+    if (t && t->type == ObjType::Path && t->closed && ns.size() == 1) {
+        const quint64 id = t->id;
+        if (!paths::openPath(*t, ns[0])) return false;
+        m_doc->commit(QStringLiteral("Open Path"));
+        setSelectedNodes(id, {0});
+        return true;
+    }
+    int n = 0;
+    for (VObject *o : m_doc->selectedEditable())
+        if (o->type == ObjType::Path && paths::openPath(*o, -1)) ++n;
+    if (!n) return false;
+    m_doc->commit(QStringLiteral("Open Path"));
+    return true;
+}
+
+// Pen on the single selected path, no path in progress: true when it edited the path
+bool Canvas::penEditPath(const QPointF &vp, const QPointF &d) {
+    VObject *o = nodeTarget();
+    if (!o || o->type != ObjType::Path) return false;
+    const quint64 id = o->id;
+    const int i = nearestNode(o->points, [this](const QPointF &q) { return toView(q); }, vp, 6);
+    if (i >= 0) {
+        int a, b;
+        o->contourRange(o->contourOfPoint(i), &a, &b);
+        if (!o->closed && (i == a || i == b - 1)) return false;   // an open end: a new path, as before
+        if (paths::isSmoothPoint(*o, i)) {
+            paths::setPointSmooth(*o, i, false);
+            m_doc->commit(QStringLiteral("Edit Points"));
+        } else {
+            if (!paths::deletePoints(*o, {i})) m_doc->deleteSelection();
+            m_doc->commit(QStringLiteral("Delete Points"));
+        }
+        m_nodeSel.clear();
+        update();
+        return true;
+    }
+    const int at = paths::insertPointNear(*o, d, 4.0 / m_zoom);
+    if (at < 0) return false;
+    m_doc->commit(QStringLiteral("Add Point"));
+    setSelectedNodes(id, {at});
+    return true;
+}
+

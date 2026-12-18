@@ -31,6 +31,7 @@
 #include <QGuiApplication>
 #include <cstring>
 #include "ui/StartupTrace.h"
+#include "ui/WelcomeDialog.h"
 #ifdef _WIN32
 #  ifndef NOMINMAX
 #    define NOMINMAX
@@ -38,6 +39,33 @@
 #  define WIN32_LEAN_AND_MEAN
 #  include <windows.h>
 #  include <QFontDatabase>
+#endif
+
+#ifdef __APPLE__
+#include <QFileOpenEvent>
+// macOS: opening a document from Finder (double-click, drag onto the Dock icon) does not pass it on
+// the command line; Cocoa sends QFileOpenEvent instead. Events that arrive before the main window
+// exists are queued and opened right after it is shown.
+class MacFileOpenHandler : public QObject {
+public:
+    QPointer<MainWindow> window;
+    QStringList pending;
+    bool eventFilter(QObject *o, QEvent *e) override {
+        if (e->type() == QEvent::FileOpen) {
+            const QString f = static_cast<QFileOpenEvent *>(e)->file();
+            if (!f.isEmpty()) {
+                if (window) window->openFile(QFileInfo(f).absoluteFilePath());
+                else pending << f;
+            }
+            return true;
+        }
+        return QObject::eventFilter(o, e);
+    }
+};
+static MacFileOpenHandler *macFileOpenHandler() {
+    static MacFileOpenHandler h;
+    return &h;
+}
 #endif
 
 // v0.3.0: `libreworks --batch script.json [files...]` runs a Batch Process script headless.
@@ -52,6 +80,8 @@ static int runBatchCli(int argc, char **argv) {
     // Headless batch: no window is needed, and a service / SSH session may have no desktop.
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
+#elif defined(__APPLE__)
+    // macOS (Cocoa) has no DISPLAY / WAYLAND_DISPLAY variable; a desktop session is always available.
 #else
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && qEnvironmentVariableIsEmpty("DISPLAY") && qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY"))
         qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -89,7 +119,7 @@ static int runBatchCli(int argc, char **argv) {
     });
     if (!quiet) for (const QString &l : r.log) printf("%s\n", qPrintable(l));
     for (const QString &e : r.errors) fprintf(stderr, "error: %s\n", qPrintable(e));
-    if (!quiet) printf("batch: %d processed, %d failed, %lld files written\n", r.processed, r.failed, qlonglong(r.written.size()));
+    if (!quiet) printf("batch: %d processed, %d failed, %lld files written\n", r.processed, r.failed, r.written.size());
     return r.failed ? 1 : 0;
 }
 
@@ -103,6 +133,9 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) qputenv("QT_QPA_PLATFORM", "windows:fontengine=freetype");
 #endif
     QApplication app(argc, argv);
+#ifdef __APPLE__
+    app.installEventFilter(macFileOpenHandler());
+#endif
     startuptrace::mark("QApplication constructed");
     QApplication::setApplicationName(brand::name());
     QApplication::setOrganizationName(brand::org());
@@ -159,6 +192,8 @@ int main(int argc, char **argv) {
     cli.addOption(qmOpt);
     QCommandLineOption themeOpt(QStringLiteral("theme"), QStringLiteral("Use the interface theme <id> for this session (not saved), e.g. dark, nord."), QStringLiteral("id"));
     cli.addOption(themeOpt);
+    QCommandLineOption welcomeOpt(QStringLiteral("welcome"), QStringLiteral("Show the welcome screen (theme selection) at startup."));
+    cli.addOption(welcomeOpt);
     QCommandLineOption batchHelp(QStringLiteral("batch"), QStringLiteral("Run the Batch Process script <script.json> headless on [files...] and quit."), QStringLiteral("script.json"));
     cli.addOption(batchHelp);
     QCommandLineOption actionOpt(QStringLiteral("action"), QStringLiteral("Trigger the menu command <Menu/Sub/Item> before the screenshot; an opened dialog is captured too."), QStringLiteral("path"));
@@ -247,7 +282,23 @@ int main(int argc, char **argv) {
             appState().setStroke(c);
     }
     w.show();
+#ifdef __APPLE__
+    macFileOpenHandler()->window = &w;
+    const QStringList macPending = macFileOpenHandler()->pending;
+    macFileOpenHandler()->pending.clear();
+    for (const QString &f : macPending) w.openFile(QFileInfo(f).absoluteFilePath());
+#endif
     startuptrace::mark("w.show() returned");
+    // Welcome screen: on the first run on this computer, or whenever --welcome is given. Never
+    // automatically for headless / automated runs (--screenshot, the offscreen platform) or
+    // startup timing runs, so those are not blocked by a modal dialog.
+    {
+        const bool forceWelcome = cli.isSet(welcomeOpt);
+        if (WelcomeDialog::shouldShow(forceWelcome, cli.isSet(shot), startuptrace::enabled(), QGuiApplication::platformName())) {
+            const bool firstRun = !forceWelcome;
+            WelcomeDialog::runWhenParentPlaced(&w, firstRun);
+        }
+    }
     if (startuptrace::enabled())
         QTimer::singleShot(0, &w, [] {
             startuptrace::mark("first idle after show");

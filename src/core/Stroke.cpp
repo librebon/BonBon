@@ -15,6 +15,7 @@
 #include <random>
 #include <functional>
 #include <vector>
+#include <cstring>
 
 namespace stroke {
 const Params *factory(const QString &key);
@@ -125,13 +126,13 @@ QPen qpen(QColor col, double width, Qt::PenCapStyle cap, Qt::PenJoinStyle join);
 struct SenseDab {
     QPainter &p;
     bool active;
-    SenseDab(QPainter &p, QPointF pt, double sk) : p(p), active(std::abs(sk - 1.0) > 1e-9)
+    SenseDab(QPainter &painter, QPointF pt, double sk) : p(painter), active(std::abs(sk - 1.0) > 1e-9)
     {
         if (!active) return;
-        p.save();
-        p.translate(pt);
-        p.scale(sk, sk);
-        p.translate(-pt);
+        painter.save();
+        painter.translate(pt);
+        painter.scale(sk, sk);
+        painter.translate(-pt);
     }
     ~SenseDab() { if (active) p.restore(); }
 };
@@ -2024,12 +2025,12 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                 pc.setAlphaF(float(qBound(0.0, c.alphaF() * facInk, 1.0)));
             p.setPen(Qt::NoPen);
             walk(path, spaceStep(d, qMax(0.5, r * 0.25)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-                QColor gIn = c, out = c;
-                const double facInk = (d.inkAmount / 100.0);
-                if (facInk != 1.0)
-                    gIn.setAlphaF(float(qBound(0.0, c.alphaF() * facInk, 1.0)));
+                QColor gIn = col, out = col;
+                const double inkF = (d.inkAmount / 100.0);
+                if (inkF != 1.0)
+                    gIn.setAlphaF(float(qBound(0.0, col.alphaF() * inkF, 1.0)));
                 out.setAlpha(0);
                 QRadialGradient g(pt, r);
                 g.setColorAt(0, gIn);
@@ -2054,9 +2055,9 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             const double hard = 1.0 - soft;
             p.setPen(Qt::NoPen);
             walk(path, spaceStep(d, qMax(0.5, r * 0.25)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-                QColor gIn = c, out = c;
+                QColor gIn = col, out = col;
                 out.setAlpha(0);
                 QRadialGradient g(pt, r);
                 g.setColorAt(0, gIn);
@@ -2082,11 +2083,11 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         p.setCompositionMode(QPainter::CompositionMode_SourceOver);
         p.setPen(Qt::NoPen);
         walk(path, spaceStep(d, qMax(0.4, r * 0.18)), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            QColor mc = c;
-            mc.setAlphaF(float(qBound(0.15, c.alphaF() * d.lookA * (d.inkAmount / 100.0) * 0.55, 0.85)));
-            p.setBrush(mc);
+            QColor mk = col;
+            mk.setAlphaF(float(qBound(0.15, col.alphaF() * d.lookA * (d.inkAmount / 100.0) * 0.55, 0.85)));
+            p.setBrush(mk);
             p.save();
             p.translate(pt);
             p.rotate(std::atan2(dir.y(), dir.x()) * 180 / M_PI);
@@ -2102,11 +2103,11 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         p.setPen(Qt::NoPen);
         const double r = qMax(0.6, w / 2);
         walk(path, spaceStep(d, qMax(0.4, r * 0.16)), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            QColor mc = c;
-            mc.setAlphaF(float(qBound(0.12, c.alphaF() * d.lookA * 0.7 * inkScale(d), 0.4)));
-            p.setBrush(mc);
+            QColor mk = col;
+            mk.setAlphaF(float(qBound(0.12, col.alphaF() * d.lookA * 0.7 * inkScale(d), 0.4)));
+            p.setBrush(mk);
             p.save();
             p.translate(pt);
             p.rotate(std::atan2(dir.y(), dir.x()) * 180 / M_PI);
@@ -2215,12 +2216,12 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             p.setPen(Qt::NoPen);
             p.setCompositionMode(QPainter::CompositionMode_SourceOver);
             walk(path, spaceStep(d, qMax(0.5, w * 0.16)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
                 QColor gIn = glow;
-                gIn.setAlphaF(qBound(0.0, c.alphaF() * 0.22, 0.4));
+                gIn.setAlphaF(qBound(0.0, col.alphaF() * 0.22, 0.4));
                 QColor mid = glow;
-                mid.setAlphaF(float(qBound(0.0, c.alphaF() * 0.10, 0.22)));
+                mid.setAlphaF(float(qBound(0.0, col.alphaF() * 0.10, 0.22)));
                 QColor out = glow;
                 out.setAlpha(0);
                 QRadialGradient g(pt, R);
@@ -2257,10 +2258,10 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         const double hard = look == Look::Soft ? (1.0 - soft)
                                                : qBound(0.0, 1.0 - soft / 0.9, 1.0);
         walk(path, spaceStep(d, qMax(0.5, r * (look == Look::Soft ? 0.25 : 0.35))), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            QColor gIn = c, out = c;
-            gIn.setAlphaF(qBound(0.0, c.alphaF() * alpha * (d.inkAmount / 100.0), 1.0));
+            QColor gIn = col, out = col;
+            gIn.setAlphaF(qBound(0.0, col.alphaF() * alpha * (d.inkAmount / 100.0), 1.0));
             out.setAlpha(0);
             QRadialGradient g(pt, r);
             g.setColorAt(0, gIn);
@@ -2325,22 +2326,22 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         }
         // occasional puddles / random blooms
         walk(path, spaceStep(d, qMax(1.0, r * (random ? 0.7 : 1.1))), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            std::mt19937 rng = rngAt(in.seed, dist);
-            if (!random && U(rng) < 0.55) return;
+            std::mt19937 lr = rngAt(in.seed, dist);
+            if (!random && U(lr) < 0.55) return;
             QPointF q = pt;
             if (random) {
-                const double a = U(rng) * 2 * M_PI, rr = r * (0.3 + 1.2 * U(rng));
+                const double a = U(lr) * 2 * M_PI, rr = r * (0.3 + 1.2 * U(lr));
                 q += QPointF(std::cos(a), std::sin(a)) * rr;
             } else {
                 const QPointF n = QPointF(0, 1); // pooling slightly off the centre
-                q += QPointF((U(rng) - 0.5) * r, (U(rng) - 0.5) * r * 0.6);
+                q += QPointF((U(lr) - 0.5) * r, (U(lr) - 0.5) * r * 0.6);
                 Q_UNUSED(n);
             }
-            const double rad = r * (random ? (0.5 + 0.9 * U(rng)) : (0.45 + 0.35 * U(rng)));
-            QColor puddle = c.darker(random ? 140 : 160);
-            puddle.setAlphaF(float(qBound(0.0, washAt(pt, dist).alphaF() * (0.7 + 0.5 * U(rng)), 0.5)));
+            const double rad = r * (random ? (0.5 + 0.9 * U(lr)) : (0.45 + 0.35 * U(lr)));
+            QColor puddle = col.darker(random ? 140 : 160);
+            puddle.setAlphaF(float(qBound(0.0, washAt(pt, dist).alphaF() * (0.7 + 0.5 * U(lr)), 0.5)));
             QColor z = puddle; z.setAlpha(0);
             QRadialGradient g(q, rad);
             g.setColorAt(0, puddle);
@@ -2355,14 +2356,14 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
     case Look::Spray: {
         const double r = qMax(1.0, w / 2) * (1 + d.lookA * 0.5);
         walk(path, spaceStep(d, qMax(1.0, r * 0.5)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            p.setBrush(c);
-            std::mt19937 rng = rngAt(in.seed, dist);
+            p.setBrush(col);
+            std::mt19937 lr = rngAt(in.seed, dist);
             const int n = qMax(2, int(r * 1.2));
             for (int i = 0; i < n; ++i) {
-                const double a = U(rng) * 2 * M_PI, rr = r * std::sqrt(U(rng));
-                const double dot = 0.4 + U(rng) * 0.6;
+                const double a = U(lr) * 2 * M_PI, rr = r * std::sqrt(U(lr));
+                const double dot = 0.4 + U(lr) * 0.6;
                 p.drawEllipse(pt + QPointF(std::cos(a), std::sin(a)) * rr, dot, dot);
             }
         });
@@ -2387,7 +2388,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             QVector<double> fold;
             QVector<QColor> cols;
             walk(path, spaceStep(d, qMax(0.5, w * 0.12)), [&](QPointF pt, QPointF dir, double dist) {
-                const QColor c = sCol(cOrig, pt, dist);
+                const QColor col = sCol(cOrig, pt, dist);
                 const double angRad = sAng(d.angle, pt, dist) * M_PI / 180.0;
                 const double ca = std::cos(angRad), sa = std::sin(angRad);
                 QPointF n(-dir.y(), dir.x());
@@ -2398,8 +2399,8 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                 left << pt + n * half;
                 right << pt - n * half;
                 fold << cw;
-                QColor lc = c;
-                lc.setAlphaF(float(qBound(0.0, c.alphaF() * ink, 1.0)));
+                QColor lc = col;
+                lc.setAlphaF(float(qBound(0.0, col.alphaF() * ink, 1.0)));
                 cols << lc;
             });
             if (left.size() >= 2) {
@@ -2408,7 +2409,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                     p.setBrush(cols[i]);
                     p.drawPolygon(QPolygonF({left[i], left[i + 1], right[i + 1], right[i]}));
                 }
-                const QColor nc = cols[cols.size() / 2];
+                const QColor nk = cols[cols.size() / 2];
                 // slight shade on one face so the fold reads as a twist
                 QPainterPath shade;
                 shade.moveTo(left.first());
@@ -2418,18 +2419,18 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                     shade.lineTo(mid);
                 }
                 shade.closeSubpath();
-                QColor sh = nc.darker(125);
-                sh.setAlphaF(float(qBound(0.0, nc.alphaF() * 0.35, 1.0)));
+                QColor sh = nk.darker(125);
+                sh.setAlphaF(float(qBound(0.0, nk.alphaF() * 0.35, 1.0)));
                 p.setBrush(sh);
                 p.drawPath(shade);
-                QColor crease = nc.darker(160);
+                QColor crease = nk.darker(160);
                 p.setPen(qpen(crease, qMax(0.7, w * 0.06), Qt::FlatCap, Qt::RoundJoin));
                 for (int i = 1; i < left.size(); ++i) {
                     if (fold[i] * fold[i - 1] <= 0 || std::abs(fold[i]) < 0.12)
                         p.drawLine(left[i], right[i]);
                 }
-                QColor hi = nc.lighter(170);
-                hi.setAlphaF(float(qBound(0.0, nc.alphaF() * 0.7, 1.0)));
+                QColor hi = nk.lighter(170);
+                hi.setAlphaF(float(qBound(0.0, nk.alphaF() * 0.7, 1.0)));
                 p.setPen(qpen(hi, qMax(0.6, w * 0.07), Qt::FlatCap, Qt::RoundJoin));
                 QPainterPath ridge;
                 ridge.moveTo((left.first() * 0.65 + right.first() * 0.35));
@@ -2453,7 +2454,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         if (quill || wet) walk(path, 2.0, [&](QPointF, QPointF, double dist) { total = dist; });
         p.setPen(Qt::NoPen);
         walk(path, spaceStep(d, qMax(0.3, nibW * (quill ? 0.28 : 0.4))), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const double t = total > 1e-6 ? qBound(0.0, dist / total, 1.0) : 0.5;
             const double taper = quill ? (0.22 + 0.78 * std::sin(M_PI * t)) : 1.0;
@@ -2462,12 +2463,12 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             p.save();
             p.translate(pt);
             p.rotate(sAng(ang, pt, dist));
-            QColor nc = c;
-            nc.setAlphaF(float(qBound(0.0, c.alphaF() * ink, 1.0)));
+            QColor nk = col;
+            nk.setAlphaF(float(qBound(0.0, col.alphaF() * ink, 1.0)));
             if (wet) {
                 // smooth ink pool around the nib (no noise)
-                QColor bleed = nc;
-                bleed.setAlphaF(float(qBound(0.0, nc.alphaF() * 0.28, 0.5)));
+                QColor bleed = nk;
+                bleed.setAlphaF(float(qBound(0.0, nk.alphaF() * 0.28, 0.5)));
                 p.setBrush(bleed);
                 const double pad = qMax(1.0, r * 0.35);
                 p.drawRoundedRect(QRectF(-thin / 2 - pad, -len / 2 - pad * 0.6,
@@ -2476,23 +2477,23 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             }
             if (bamboo) {
                 const double j = 0.08 * len * (0.5 - std::fmod(std::sin(dist * 0.37 + in.seed), 1.0));
-                p.setBrush(nc);
+                p.setBrush(nk);
                 p.drawRoundedRect(QRectF(-thin / 2, -len / 2 + j, thin, len - j * 0.4), thin * 0.15, thin * 0.15);
             } else if (quill) {
                 // sharp diamond nib — pointed ends, hairline when travelling along the angle
                 QPolygonF nib;
                 nib << QPointF(0, -len / 2) << QPointF(thin / 2, 0)
                     << QPointF(0, len / 2) << QPointF(-thin / 2, 0);
-                p.setBrush(nc);
+                p.setBrush(nk);
                 p.drawPolygon(nib);
             } else {
-                p.setBrush(nc);
+                p.setBrush(nk);
                 p.drawRoundedRect(QRectF(-thin / 2, -len / 2, thin, len), thin * 0.2, thin * 0.2);
             }
             if (wet) {
                 // darker, smooth rim along the long edges of the nib
-                QColor rim = nc.darker(150);
-                rim.setAlphaF(float(qBound(0.0, nc.alphaF() * 0.7, 1.0)));
+                QColor rim = nk.darker(150);
+                rim.setAlphaF(float(qBound(0.0, nk.alphaF() * 0.7, 1.0)));
                 p.setPen(qpen(rim, qMax(0.7, thin * 0.45), Qt::FlatCap, Qt::RoundJoin));
                 p.setBrush(Qt::NoBrush);
                 p.drawLine(QPointF(-thin / 2, -len / 2 * 0.92), QPointF(-thin / 2, len / 2 * 0.92));
@@ -2579,7 +2580,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         key.aux = (charcoal ? 1u : 0) | (crayon ? 2u : 0) | (pencil ? 4u : 0) | (textured ? 8u : 0)
                 | (pastel ? 16u : 0) | (creamy ? 32u : 0) | (softC ? 64u : 0) | (thick ? 128u : 0)
                 | (quint32(qRound(r * 100)) << 8);
-        key.rgba = quint32(c.rgba());
+        key.rgba = c.rgba();
         key.dim = dim;
         key.n = n;
         const StampAtlas &atlas = cachedStampAtlas(key, [&](StampAtlas &a) {
@@ -2595,16 +2596,16 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         });
         p.setPen(Qt::NoPen);
         walk(path, spaceStep(d, qMax(0.4, r * (crayon ? 0.42 : 0.45))), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            std::mt19937 rng = rngAt(in.seed, dist);
-            if (crayon && !thick && U(rng) < 0.16) return; // occasional wax skip along the stroke
-            const int v = int(U(rng) * kStampVariants) % kStampVariants;
+            std::mt19937 lr = rngAt(in.seed, dist);
+            if (crayon && !thick && U(lr) < 0.16) return; // occasional wax skip along the stroke
+            const int v = int(U(lr) * kStampVariants) % kStampVariants;
             const double ang = std::atan2(dir.y(), dir.x());
             p.save();
             p.translate(pt);
             p.rotate(ang * 180 / M_PI);
-            drawTintedStamp(p, atlas.img[v], QPointF(-origin.x(), -origin.y()), cOrig, c);
+            drawTintedStamp(p, atlas.img[v], QPointF(-origin.x(), -origin.y()), cOrig, col);
             p.restore();
             Q_UNUSED(dist);
         });
@@ -2646,19 +2647,19 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         const bool isPaint = look == Look::PaintSplatter;
         walk(path, spaceStep(d, qMax(1.0, w * (fluid ? 0.85 : 0.6))), [&](QPointF pt, QPointF, double dist) {
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            std::mt19937 rng = rngAt(in.seed, dist);
-            const int n = fluid ? 3 + int(U(rng) * 4) : (isPaint ? 4 + int(U(rng) * 5) : 1);
+            std::mt19937 lr = rngAt(in.seed, dist);
+            const int n = fluid ? 3 + int(U(lr) * 4) : (isPaint ? 4 + int(U(lr) * 5) : 1);
             for (int i = 0; i < n; ++i) {
-                const double a = U(rng) * 2 * M_PI, rr = spread * std::sqrt(U(rng));
-                double s = qMax(0.5, w / 4 * (0.4 + U(rng)));
-                if (fluid) s = qMax(0.6, w / 3 * (0.3 + U(rng) * 1.4));
-                QColor dc = sCol(varyColor(cOrig, d.colorVar, dist, rng), pt, dist);
+                const double a = U(lr) * 2 * M_PI, rr = spread * std::sqrt(U(lr));
+                double s = qMax(0.5, w / 4 * (0.4 + U(lr)));
+                if (fluid) s = qMax(0.6, w / 3 * (0.3 + U(lr) * 1.4));
+                QColor dc = sCol(varyColor(cOrig, d.colorVar, dist, lr), pt, dist);
                 p.setBrush(dc);
                 const QPointF q = pt + QPointF(std::cos(a), std::sin(a)) * rr;
                 if (look == Look::Squares) p.drawRect(QRectF(q.x() - s, q.y() - s, 2 * s, 2 * s));
-                else p.drawEllipse(q, s, s * (fluid && U(rng) > 0.6 ? 1.6 : 1));
-                if (fluid && U(rng) > 0.75) {
-                    p.drawEllipse(q + QPointF(0, s * 2 + U(rng) * s * 3), s * 0.45, s * 1.2);
+                else p.drawEllipse(q, s, s * (fluid && U(lr) > 0.6 ? 1.6 : 1));
+                if (fluid && U(lr) > 0.75) {
+                    p.drawEllipse(q + QPointF(0, s * 2 + U(lr) * s * 3), s * 0.45, s * 1.2);
                 }
             }
         });
@@ -2667,36 +2668,36 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
     case Look::ToxicWaste: {
         // Acid slime: yellow-green glossy blobs with a luminescent rim and drips.
         walk(path, spaceStep(d, qMax(1.0, w * 0.55)), [&](QPointF pt, QPointF, double dist) {
-            std::mt19937 rng = rngAt(in.seed, dist);
-            const QColor c = sCol(cOrig, pt, dist);
+            std::mt19937 lr = rngAt(in.seed, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            const int n = 2 + int(U(rng) * 3);
+            const int n = 2 + int(U(lr) * 3);
             for (int i = 0; i < n; ++i) {
-                const double a = U(rng) * 2 * M_PI, rr = w * 0.7 * std::sqrt(U(rng));
+                const double a = U(lr) * 2 * M_PI, rr = w * 0.7 * std::sqrt(U(lr));
                 const QPointF q = pt + QPointF(std::cos(a), std::sin(a)) * rr;
-                const double s = qMax(0.8, w * (0.28 + 0.45 * U(rng)));
+                const double s = qMax(0.8, w * (0.28 + 0.45 * U(lr)));
                 QColor slime;
-                slime.setHsl((78 + int(U(rng) * 36) + int(dist * 0.05)) % 360, 230, 140 + int(U(rng) * 50), c.alpha());
-                if (c.saturation() > 80 && c.value() > 50) {
-                    int h, sv, l, al; c.getHsl(&h, &sv, &l, &al);
-                    slime.setHsl((h + 40 + int(U(rng) * 30)) % 360, qMax(sv, 200), qBound(80, l + 20, 220), al);
+                slime.setHsl((78 + int(U(lr) * 36) + int(dist * 0.05)) % 360, 230, 140 + int(U(lr) * 50), col.alpha());
+                if (col.saturation() > 80 && col.value() > 50) {
+                    int h, sv, l, al; col.getHsl(&h, &sv, &l, &al);
+                    slime.setHsl((h + 40 + int(U(lr) * 30)) % 360, qMax(sv, 200), qBound(80, l + 20, 220), al);
                 }
                 slime = senseSatHue(slime, d, in, pt, dist, sBounds);
-                slime.setAlpha(c.alpha());
+                slime.setAlpha(col.alpha());
                 QRadialGradient g(q - QPointF(s * 0.25, s * 0.3), s);
-                QColor hi = slime.lighter(190); hi.setAlphaF(c.alphaF());
-                QColor mid = slime; mid.setAlphaF(c.alphaF());
-                QColor edge = slime.darker(150); edge.setAlphaF(c.alphaF() * 0.95);
+                QColor hi = slime.lighter(190); hi.setAlphaF(col.alphaF());
+                QColor mid = slime; mid.setAlphaF(col.alphaF());
+                QColor edge = slime.darker(150); edge.setAlphaF(col.alphaF() * 0.95);
                 g.setColorAt(0, hi);
                 g.setColorAt(0.4, mid);
                 g.setColorAt(0.82, mid.darker(120));
                 g.setColorAt(1, edge);
                 p.setBrush(g);
                 p.setPen(Qt::NoPen);
-                p.drawEllipse(q, s, s * (0.75 + 0.4 * U(rng)));
-                if (U(rng) > 0.6) {
+                p.drawEllipse(q, s, s * (0.75 + 0.4 * U(lr)));
+                if (U(lr) > 0.6) {
                     p.setBrush(edge);
-                    p.drawEllipse(q + QPointF((U(rng) - 0.5) * s, s * 1.3 + U(rng) * s), s * 0.25, s * 0.7);
+                    p.drawEllipse(q + QPointF((U(lr) - 0.5) * s, s * 1.3 + U(lr) * s), s * 0.25, s * 0.7);
                 }
             }
         });
@@ -2709,9 +2710,9 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             QPolygonF line;
             QVector<double> dists;
             walk(path, spaceStep(d, qMax(1.5, w * 0.6)), [&](QPointF pt, QPointF dir, double dist) {
-                std::mt19937 rng = rngAt(in.seed, dist, quint32(k + 1));
+                std::mt19937 lr = rngAt(in.seed, dist, quint32(k + 1));
                 const QPointF nrm(-dir.y(), dir.x());
-                line << pt + nrm * ((U(rng) - 0.5) * w * sKsz(pt, dist));
+                line << pt + nrm * ((U(lr) - 0.5) * w * sKsz(pt, dist));
                 dists << dist;
             });
             for (int i = 0; i + 1 < line.size(); ++i) {
@@ -2725,22 +2726,22 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
     }
     case Look::Fur: {
         walk(path, spaceStep(d, qMax(1.0, w / 8)), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            p.setPen(qpen(c, qMax(0.6, w / 10), Qt::RoundCap, Qt::RoundJoin));
-            std::mt19937 rng = rngAt(in.seed, dist);
-            const double a = std::atan2(dir.y(), dir.x()) + (U(rng) < 0.5 ? 1 : -1) * (M_PI / 2) + (U(rng) - 0.5);
-            const double len = w * (0.3 + 0.7 * U(rng));
+            p.setPen(qpen(col, qMax(0.6, w / 10), Qt::RoundCap, Qt::RoundJoin));
+            std::mt19937 lr = rngAt(in.seed, dist);
+            const double a = std::atan2(dir.y(), dir.x()) + (U(lr) < 0.5 ? 1 : -1) * (M_PI / 2) + (U(lr) - 0.5);
+            const double len = w * (0.3 + 0.7 * U(lr));
             p.drawLine(pt, pt + QPointF(std::cos(a), std::sin(a)) * len);
         });
         break;
     }
     case Look::Chameleon: {
         walk(path, spaceStep(d, qMax(0.6, w * 0.25)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            std::mt19937 rng = rngAt(in.seed, dist);
-            QColor dc = varyColor(c, ColorVariation::Hue, dist, rng);
+            std::mt19937 lr = rngAt(in.seed, dist);
+            QColor dc = varyColor(col, ColorVariation::Hue, dist, lr);
             p.setBrush(dc);
             p.drawEllipse(pt, w / 2, w / 2);
         });
@@ -2785,15 +2786,15 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         varyStroke(path, c.darker(160), w * 1.25, Qt::RoundCap, Qt::RoundJoin);
         varyStroke(path, c, w * 0.95, Qt::RoundCap, Qt::RoundJoin);
         walk(path, spaceStep(d, qMax(0.7, w * 0.28)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
-            std::mt19937 rng = rngAt(in.seed, dist);
-            QColor dc = varyColor(c, ColorVariation::Hue, dist * 0.7, rng);
-            const double rx = w * (0.55 + 0.2 * U(rng)), ry = w * (0.42 + 0.18 * U(rng));
+            std::mt19937 lr = rngAt(in.seed, dist);
+            QColor dc = varyColor(col, ColorVariation::Hue, dist * 0.7, lr);
+            const double rx = w * (0.55 + 0.2 * U(lr)), ry = w * (0.42 + 0.18 * U(lr));
             QRadialGradient g(pt - QPointF(rx * 0.3, ry * 0.35), qMax(rx, ry));
-            QColor mid = dc; mid.setAlphaF(c.alphaF());
-            QColor edge = dc.darker(150); edge.setAlphaF(c.alphaF());
-            QColor hi = dc.lighter(200); hi.setAlphaF(c.alphaF());
+            QColor mid = dc; mid.setAlphaF(col.alphaF());
+            QColor edge = dc.darker(150); edge.setAlphaF(col.alphaF());
+            QColor hi = dc.lighter(200); hi.setAlphaF(col.alphaF());
             g.setColorAt(0, hi);
             g.setColorAt(0.28, mid.lighter(140));
             g.setColorAt(0.7, mid);
@@ -2801,7 +2802,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             p.setBrush(g);
             p.setPen(Qt::NoPen);
             p.drawEllipse(pt, rx, ry);
-            p.setBrush(QColor(255, 255, 255, int(c.alpha() * 0.55)));
+            p.setBrush(QColor(255, 255, 255, int(col.alpha() * 0.55)));
             p.drawEllipse(pt - QPointF(rx * 0.35, ry * 0.4), rx * 0.16, ry * 0.12);
         });
         break;
@@ -2838,12 +2839,12 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
     case Look::Gouache: {
         const double r = qMax(0.8, w / 2);
         walk(path, spaceStep(d, qMax(0.6, r * 0.45)), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const double j = (std::fmod(std::sin((dist + in.seed) * 12.9898) * 43758.5453, 1.0));
             const double jr = r * (0.88 + 0.16 * j);
-            QColor gc = c;
-            gc.setAlphaF(float(qBound(0.0, c.alphaF() * (0.92 + 0.08 * (1 - j)), 1.0))); // matte, nearly opaque
+            QColor gc = col;
+            gc.setAlphaF(float(qBound(0.0, col.alphaF() * (0.92 + 0.08 * (1 - j)), 1.0))); // matte, nearly opaque
             // Punch dry-edge bites on this dab only, then SourceOver it — DestinationOut
             // on the shared painter would erase earlier dabs of the same stroke.
             const int pad = int(std::ceil(jr * 2)) + 2;
@@ -2874,14 +2875,14 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         const double rMax = qMax(0.8, w / 2) * 1.3;
         // soft grey halo
         walk(path, spaceStep(d, qMax(0.8, rMax * 0.5)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const double press = qBound(0.15, in.pressureAt(dist), 1.0);
             const double r = qMax(0.8, w / 2) * (0.7 + 0.6 * press);
-            QColor halo = c;
-            const int grey = qBound(0, (c.red() + c.green() + c.blue()) / 3, 180);
+            QColor halo = col;
+            const int grey = qBound(0, (col.red() + col.green() + col.blue()) / 3, 180);
             halo = QColor(grey, grey, grey);
-            halo.setAlphaF(float(qBound(0.0, c.alphaF() * 0.12 * press, 1.0)));
+            halo.setAlphaF(float(qBound(0.0, col.alphaF() * 0.12 * press, 1.0)));
             QRadialGradient g(pt, r * 2.1);
             g.setColorAt(0, halo);
             QColor z = halo; z.setAlpha(0);
@@ -2890,14 +2891,14 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             p.drawEllipse(pt, r * 2.1, r * 2.1);
         });
         walk(path, spaceStep(d, qMax(0.6, rMax * 0.35)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const double press = qBound(0.15, in.pressureAt(dist), 1.0);
             const double slow = qBound(0.0, 1.0 - in.speedAt(dist), 1.0);
             const double r = qMax(0.8, w / 2) * (0.7 + 0.6 * press);
             const double pool = slow * 0.5 + 0.15 * (0.5 + 0.5 * std::sin(dist * 0.15 + in.seed));
-            QColor ink = c.darker(110);
-            ink.setAlphaF(float(qBound(0.0, c.alphaF() * (0.45 + 0.5 * press) * (d.inkAmount / 100.0), 1.0)));
+            QColor ink = col.darker(110);
+            ink.setAlphaF(float(qBound(0.0, col.alphaF() * (0.45 + 0.5 * press) * (d.inkAmount / 100.0), 1.0)));
             QRadialGradient g(pt, r * (1.0 + pool));
             g.setColorAt(0, ink);
             QColor rim = ink.darker(130);
@@ -2935,7 +2936,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         double prevHalf = 0;
         bool have = false;
         walk(path, spaceStep(d, step), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const double angR = sAng(0, pt, dist) * M_PI / 180.0;
             const double ca = std::cos(angR), sa = std::sin(angR);
@@ -2947,8 +2948,8 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                 const QPointF a1 = prev + n * prevHalf, a2 = prev - n * prevHalf;
                 const QPointF b1 = pt + n * half, b2 = pt - n * half;
                 const double sh = 0.5 + 0.5 * std::sin(twist);
-                QColor lit = c.lighter(140), dk = c.darker(140);
-                lit.setAlphaF(float(qBound(0.0, c.alphaF(), 1.0))); dk.setAlphaF(float(qBound(0.0, c.alphaF(), 1.0)));
+                QColor lit = col.lighter(140), dk = col.darker(140);
+                lit.setAlphaF(float(qBound(0.0, col.alphaF(), 1.0))); dk.setAlphaF(float(qBound(0.0, col.alphaF(), 1.0)));
                 QLinearGradient g(a1, a2);
                 g.setColorAt(0, lit);
                 g.setColorAt(1, dk);
@@ -2957,7 +2958,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                 p.drawPolygon(QPolygonF({a1, b1, b2, a2}));
                 // flip crease
                 if (prevHalf * half < 0) {
-                    p.setPen(qpen(c.darker(160), qMax(1.0, w * 0.08), Qt::RoundCap, Qt::RoundJoin));
+                    p.setPen(qpen(col.darker(160), qMax(1.0, w * 0.08), Qt::RoundCap, Qt::RoundJoin));
                     p.drawLine(prev, pt);
                     p.setPen(Qt::NoPen);
                 }
@@ -2971,13 +2972,13 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         const double step = qMax(2.0, w * 1.05);
         const double spacing = spaceStep(d, step);
         walk(path, spacing, [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             p.save();
             p.translate(pt);
             const int i = int(std::llround(dist / qMax(0.25, spacing)));
             p.rotate(std::atan2(dir.y(), dir.x()) * 180 / M_PI + (i % 2 ? 90 : 0));
-            QPen pn = qpen(c, qMax(1.0, w * 0.18), Qt::RoundCap, Qt::RoundJoin);
+            QPen pn = qpen(col, qMax(1.0, w * 0.18), Qt::RoundCap, Qt::RoundJoin);
             p.setPen(pn);
             p.setBrush(Qt::NoBrush);
             p.drawEllipse(QPointF(0, 0), w * 0.62, w * 0.32);
@@ -3012,7 +3013,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         const double on = qMax(2.0, w * 1.1), off = qMax(2.0, w * 1.4);
         const double period = on + off;
         walk(path, spaceStep(d, 1.0), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const double ph = std::fmod(dist, period);
             if (ph > on) return;
@@ -3021,9 +3022,9 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             // only draw once per stitch: at the start of the on-run
             if (ph > 1.0) return;
             const QPointF s0 = pt, s1 = pt + dir * on;
-            p.setPen(qpen(c.darker(160), qMax(1.0, w * 0.22), Qt::FlatCap, Qt::MiterJoin));
+            p.setPen(qpen(col.darker(160), qMax(1.0, w * 0.22), Qt::FlatCap, Qt::MiterJoin));
             p.drawLine(s0 + n * (w * 0.18 + 1), s1 + n * (w * 0.18 + 1)); // shadow
-            p.setPen(qpen(c, qMax(1.0, w * 0.22), Qt::FlatCap, Qt::MiterJoin));
+            p.setPen(qpen(col, qMax(1.0, w * 0.22), Qt::FlatCap, Qt::MiterJoin));
             p.drawLine(s0 + n * (w * 0.05), s1 + n * (w * 0.05));
             Q_UNUSED(a); Q_UNUSED(b);
         });
@@ -3031,7 +3032,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
     }
     case Look::Glitter: {
         walk(path, spaceStep(d, qMax(1.2, w * 0.45)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const int n = 2 + int(std::fmod(std::abs(std::sin((dist + 1) * (in.seed + 3))), 1.0) * 4);
             std::mt19937 gr = rngAt(in.seed, dist, 17);
@@ -3039,7 +3040,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                 const double a = U(gr) * 2 * M_PI, rr = (w * 0.7) * std::sqrt(U(gr));
                 const QPointF q = pt + QPointF(std::cos(a), std::sin(a)) * rr;
                 int h, s, l, al;
-                c.getHsl(&h, &s, &l, &al);
+                col.getHsl(&h, &s, &l, &al);
                 if (h < 0) h = 0;
                 h = (h + int((U(gr) - 0.5) * 40) + 360) % 360;
                 QColor gc = QColor::fromHsl(h, qMin(255, s + 20), qBound(80, l + int(U(gr) * 80), 255), al);
@@ -3086,7 +3087,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
     }
     case Look::Fire: {
         walk(path, spaceStep(d, qMax(1.2, w * 0.55)), [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             std::mt19937 fr(in.seed + quint32(dist * 13));
             const int tongues = 1 + int(U(fr) * 3);
@@ -3101,8 +3102,8 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                 tongue.quadTo(c1, tip);
                 tongue.quadTo(c2, pt + QPointF(w * 0.25, 0));
                 QLinearGradient g(pt, tip);
-                QColor base = c, mid = QColor::fromHsv(qBound(0, 25 + c.hue() % 20, 45), 255, 255, c.alpha());
-                QColor tipC = QColor(255, 245, 140, int(c.alpha() * 0.85));
+                QColor base = col, mid = QColor::fromHsv(qBound(0, 25 + col.hue() % 20, 45), 255, 255, col.alpha());
+                QColor tipC = QColor(255, 245, 140, int(col.alpha() * 0.85));
                 g.setColorAt(0, base);
                 g.setColorAt(0.45, mid);
                 g.setColorAt(1, tipC);
@@ -3115,12 +3116,12 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
     }
     case Look::Rainbow: {
         walk(path, spaceStep(d, qMax(0.5, w * 0.2)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             const double hueK = senseMul(d.hueSens, in, pt, dist, sBounds);
             const double satK = senseMul(d.satSens, in, pt, dist, sBounds);
             const int h = int(std::fmod(dist * 2.0 + (hueK - 1.0) * 90.0 + 3600.0, 360.0));
-            QColor rc = QColor::fromHsv(h, qBound(0, int(std::lround(230 * satK)), 255), 255, c.alpha());
+            QColor rc = QColor::fromHsv(h, qBound(0, int(std::lround(230 * satK)), 255), 255, col.alpha());
             p.setBrush(rc);
             p.setPen(Qt::NoPen);
             p.drawEllipse(pt, w / 2, w / 2);
@@ -3206,7 +3207,7 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
         StampKey key;
         key.seed = in.seed;
         key.aux = 0x5CAu | (quint32(qRound(r * 100)) << 8) | (quint32(qBound(0, d.inkAmount, 100)) << 24);
-        key.rgba = quint32(c.rgba());
+        key.rgba = c.rgba();
         key.dim = dim;
         key.n = n;
         const StampAtlas &atlas = cachedStampAtlas(key, [&](StampAtlas &a) {
@@ -3219,27 +3220,27 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
                 std::mt19937 sr(in.seed + quint32(v + 1) * 2246822519u);
                 std::uniform_real_distribution<double> SU(0, 1);
                 for (int i = 0; i < n; ++i) {
-                    const double a = SU(sr) * 2 * M_PI, rr = r * std::pow(SU(sr), 0.45);
+                    const double ang = SU(sr) * 2 * M_PI, rr = r * std::pow(SU(sr), 0.45);
                     QColor dc = c;
                     dc.setAlphaF(float(qBound(0.0, c.alphaF() * (0.25 + 0.6 * SU(sr)) * (d.inkAmount / 100.0), 1.0)));
                     sp.setBrush(dc);
                     const double dot = 0.35 + SU(sr) * 0.7;
-                    sp.drawEllipse(origin + QPointF(std::cos(a), std::sin(a)) * rr, dot, dot);
+                    sp.drawEllipse(origin + QPointF(std::cos(ang), std::sin(ang)) * rr, dot, dot);
                 }
             }
         });
         walk(path, spaceStep(d, qMax(0.8, r * 0.4)), [&](QPointF pt, QPointF, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             std::mt19937 sr = rngAt(in.seed, dist, 29);
             const int v = int(U(sr) * kStampVariants) % kStampVariants;
             p.setPen(Qt::NoPen);
-            drawTintedStamp(p, atlas.img[v], pt - origin, cOrig, c);
+            drawTintedStamp(p, atlas.img[v], pt - origin, cOrig, col);
             const bool slow = in.speedAt(dist) < 0.55;
             if (slow && U(sr) > 0.45) {
                 const double len = w * (0.8 + 2.5 * U(sr)) * (1.1 - in.speedAt(dist));
-                QColor drip = c;
-                drip.setAlphaF(float(qBound(0.0, c.alphaF() * 0.85, 1.0)));
+                QColor drip = col;
+                drip.setAlphaF(float(qBound(0.0, col.alphaF() * 0.85, 1.0)));
                 p.setPen(qpen(drip, qMax(0.8, w * 0.18), Qt::RoundCap, Qt::RoundJoin));
                 p.drawLine(pt, pt + QPointF((U(sr) - 0.5) * w * 0.2, len));
                 p.setPen(Qt::NoPen);
@@ -3269,8 +3270,13 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             sp.drawPolygon(star);
         }
         const double step = qMax(2.0, w * (d.spacing / 100.0) * 1.2);
+        // hue / saturation variation: the stamp is converted to ARGB32 once, and each dab refills
+        // one reusable tinted copy from it instead of converting the stamp again
+        const bool stampVaries = senseVaries(d.satSens, in) || senseVaries(d.hueSens, in);
+        const QImage stampArgb = stampVaries ? stamp.convertToFormat(QImage::Format_ARGB32) : QImage();
+        QImage tinted;
         walk(path, step, [&](QPointF pt, QPointF dir, double dist) {
-            const QColor c = sCol(cOrig, pt, dist);
+            const QColor col = sCol(cOrig, pt, dist);
             const SenseDab _senseDab(p, pt, sKsz(pt, dist));
             std::mt19937 sr = rngAt(in.seed, dist, 11);
             const double szJ = 0.75 + U(sr) * 0.5;
@@ -3282,9 +3288,11 @@ void paint(QPainter &p, const QPainterPath &path0, const PaintInput &in)
             p.rotate(ang);
             p.scale(sc, sc);
             p.translate(-stamp.width() / 2.0, -stamp.height() / 2.0);
-            p.setOpacity(c.alphaF() * (d.inkAmount / 100.0));
-            if (senseVaries(d.satSens, in) || senseVaries(d.hueSens, in)) {
-                QImage tinted = stamp.convertToFormat(QImage::Format_ARGB32);
+            p.setOpacity(col.alphaF() * (d.inkAmount / 100.0));
+            if (stampVaries) {
+                if (tinted.isNull()) tinted = QImage(stampArgb.size(), QImage::Format_ARGB32);
+                for (int y = 0; y < stampArgb.height(); ++y)
+                    std::memcpy(tinted.scanLine(y), stampArgb.constScanLine(y), size_t(stampArgb.width()) * 4);
                 for (int y = 0; y < tinted.height(); ++y) {
                     auto *row = reinterpret_cast<QRgb *>(tinted.scanLine(y));
                     for (int x = 0; x < tinted.width(); ++x) {

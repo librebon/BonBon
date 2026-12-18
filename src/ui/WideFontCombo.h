@@ -25,7 +25,6 @@ public:
     QString currentFamily() const;
     QFont currentFont() const; // family follows currentFamily(), not a fallback face
     bool event(QEvent *e) override;
-    static constexpr double kMinFactor = kFontPopupMinFactor;
 private:
     QStandardItemModel *m_list = nullptr;
     QString m_stickyFamily; // last family we or the user chose; survives a theme/app-font reset

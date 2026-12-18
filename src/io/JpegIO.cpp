@@ -23,6 +23,9 @@
 #else
 #include <dlfcn.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <jpeglib.h>
 
 namespace codec {
@@ -80,8 +83,13 @@ JpegApi systemApi() {
 
 QString exeDir() {
     if (QCoreApplication::instance()) return QCoreApplication::applicationDirPath();
-#ifdef _WIN32
+#if defined(_WIN32)
     return QString();   // tests without a QCoreApplication rely on LW_JPEG_ENCODER_BUILD_DIR / LW_JPEG_ENCODER_DIR
+#elif defined(__APPLE__)
+    char buf[4096];
+    uint32_t size = sizeof buf;
+    if (_NSGetExecutablePath(buf, &size) != 0) return QString();
+    return QFileInfo(QFile::decodeName(buf)).canonicalFilePath().section(QLatin1Char('/'), 0, -2);
 #else
     return QFileInfo(QStringLiteral("/proc/self/exe")).canonicalFilePath().section(QLatin1Char('/'), 0, -2);
 #endif
@@ -95,9 +103,12 @@ QString exeDir() {
 #  endif
 #endif
 
-#ifdef _WIN32
+#if defined(_WIN32)
 #  define LW_JPEG_LIB(n) "lw-" n ".dll"
 #  define LW_JPEGLI_LABEL "jpegli (libjpeg8 API)"
+#elif defined(__APPLE__)
+#  define LW_JPEG_LIB(n) "liblw-" n ".dylib"
+#  define LW_JPEGLI_LABEL "jpegli (libjpeg62 API)"
 #else
 #  define LW_JPEG_LIB(n) "liblw-" n ".so"
 #  define LW_JPEGLI_LABEL "jpegli (libjpeg62 API)"
@@ -111,6 +122,11 @@ QString exeDir() {
     const QString ed = exeDir();
     dirs << ed + QStringLiteral("/../lib/") + brand::nameLower() << ed + QStringLiteral("/jpeg-encoders") << ed + QStringLiteral("/../jpeg-encoders")
          << ed + QStringLiteral("/../../jpeg-encoders");
+#ifdef __APPLE__
+    // .app bundle: the executable is in Contents/MacOS, the private libraries in Contents/Frameworks.
+    // In the build tree the bundle is <build>/bonbon.app, so <build>/jpeg-encoders is three levels up.
+    dirs << ed + QStringLiteral("/../Frameworks") << ed + QStringLiteral("/../../../jpeg-encoders");
+#endif
 #ifdef LW_JPEG_ENCODER_BUILD_DIR
     dirs << QStringLiteral(LW_JPEG_ENCODER_BUILD_DIR);
 #endif
@@ -137,9 +153,11 @@ QString exeDir() {
 #if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_UNDEFINED__)
 #  if defined(__has_feature)
 #    if !__has_feature(address_sanitizer) && !__has_feature(undefined_behavior_sanitizer)
+#    ifdef RTLD_DEEPBIND   // not on macOS, where the two-level namespace isolates the library anyway
         dlflags |= RTLD_DEEPBIND;
 #    endif
-#  else
+#    endif
+#  elif defined(RTLD_DEEPBIND)
         dlflags |= RTLD_DEEPBIND;
 #  endif
 #endif

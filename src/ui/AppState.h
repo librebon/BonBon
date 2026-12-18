@@ -269,6 +269,10 @@ public:
     bool exportAreaActive = false;
     QRect lastExportArea;
     bool showRulers = false;    // View > Rulers (application-wide, remembered)
+    // View options added for Fireworks parity (application-wide, this session only, never saved)
+    bool pixelGrid = false;     // View > Pixel Grid: 1 px grid over the canvas from 800% up
+    bool snapToPixel = false;   // View > Snap to Pixel: otherwise unsnapped points land on whole pixels
+    bool hideEdges = false;     // View > Hide Edges (Ctrl+H): selection outlines, handles and hover highlight hidden
 
     void setStroke(const QColor &c) { stroke = c; emit colorsChanged(); }
     void setFill(const QColor &c) { fill = c; emit colorsChanged(); }

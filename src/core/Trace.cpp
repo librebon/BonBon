@@ -513,13 +513,18 @@ Result centerline(const QImage &img, const QVector<uchar> &fg, int w, int h, con
     if (cancelled(cancel)) { res.cancelled = true; return res; }
     long fgN = 0, skN = 0;
     double rs = 0, gs = 0, bs = 0;
-    for (int i = 0; i < w * h; ++i) {
+    const QImage rgb = img.format() == QImage::Format_ARGB32 ? img : img.convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < h; ++y) {
+        const QRgb *row = reinterpret_cast<const QRgb *>(rgb.constScanLine(y));
+        for (int x = 0; x < w; ++x) {
+        const int i = y * w + x;
         if (fg[i]) {
             ++fgN;
-            const QRgb c = img.pixel(i % w, i / w);
+            const QRgb c = row[x];
             rs += qRed(c); gs += qGreen(c); bs += qBlue(c);
         }
         skN += sk[i] != 0;
+        }
     }
     if (!skN) return res;
     const double width = qBound(1.0, double(fgN) / double(skN), 200.0);

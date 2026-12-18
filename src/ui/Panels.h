@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Document.h"
 #include "core/Styles.h"
+#include <QComboBox>
 #include <QPointer>
 #include <QTimer>
 #include <QScrollArea>
@@ -11,6 +12,7 @@ class QToolButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 class DragInsertIndicator;
+class PanelDockManager;
 class QListWidget;
 class QSpinBox;
 class QCheckBox;
@@ -36,9 +38,18 @@ public:
     // and are not resized by a splitter handle.
     void setContentSized(bool on);
     bool isContentSized() const { return m_contentSized; }
+    QToolButton *header() const { return m_header; }
+    // Dragging the header moves the panel (PanelDockManager); a click still collapses it.
+    bool isHeaderDragging() const { return m_headerDragging; }
 signals:
     void collapsedChanged(bool c);
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override;
 private:
+    PanelDockManager *dockManager() const;
+    QPoint m_pressGlobal;
+    bool m_headerPressed = false;
+    bool m_headerDragging = false;
     QToolButton *m_header;
     QWidget *m_body;
     QString m_title;
@@ -69,13 +80,24 @@ class PanelStack : public QWidget {
     Q_OBJECT
 public:
     static constexpr int kHandleHeight = 5;
-    static constexpr int kMinBody = 120;
+    static constexpr int kMaxPanelHeight = 2400;   // a splitter drag / saved height never runs away
     explicit PanelStack(QWidget *parent = nullptr);
     void addPanel(CollapsiblePanel *cp, int defaultStretch);
+    // Docking: insert at a slot (height <= 0 = the default for the stretch), take a panel out
+    // (it keeps its stretch and height for the next stack), or move it to another slot. Slots
+    // count the panels before the move: moving to i puts the panel above the one now at i.
+    void insertPanel(CollapsiblePanel *cp, int index, int defaultStretch, int height = 0);
+    CollapsiblePanel *takePanel(CollapsiblePanel *cp, int *defaultStretch = nullptr, int *height = nullptr);
+    bool movePanel(CollapsiblePanel *cp, int toIndex);
+    int indexOf(CollapsiblePanel *cp) const { return m_panels.indexOf(cp); }
+    int insertionIndexAt(int y) const;   // the slot a drop at y (stack coordinates) goes to
+    int insertionLineY(int index) const; // where that slot's insertion line is drawn
+    PanelDockManager *manager() const { return m_manager; }
+    void setManager(PanelDockManager *m) { m_manager = m; }
     QList<CollapsiblePanel *> panels() const { return m_panels; }
     QList<PanelSplitterHandle *> handles() const { return m_handles; }
     int visibleHandleCount() const;
-    void saveLayout(QSettings &st) const;
+    void saveLayout(QSettings &st, bool clearFirst = true) const;
     void restoreLayout(QSettings &st);
     // Grow (or shrink) the expanded resizable panel `above` by dy pixels and push
     // everything below down (or up), keeping those panels' heights. For tests and the handle.
@@ -84,7 +106,12 @@ public:
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
     void relayout();
+signals:
+    void panelsChanged();
+    void contentHeightChanged(int height);   // the stacked panels' total height changed
 private:
+    void rebuildLayout();
+    PanelDockManager *m_manager = nullptr;
     void refreshHandles();
     void applyHeights();
     int minExpandedHeight(CollapsiblePanel *cp) const;
@@ -152,10 +179,35 @@ private:
     QSet<quint64> m_collapsedLayers;
     QSet<quint64> m_openGroups;   // expanded group rows (v0.3.2); groups holding the selection open too
     void addObjectItem(QTreeWidgetItem *parent, const VObject &o, int layer);
-    bool refreshInPlace();   // history-driven: update existing rows/thumbs when the tree shape is unchanged
+    // history-driven: update existing rows/thumbs when the tree shape is unchanged.
+    // refreshThumbs = false: only visibility / lock changed, so the thumbnails are left as they are
+    // (no per-object copy, JSON and SHA-1 just to find the thumbnail unchanged).
+    // groupThumbs (refreshThumbs = false only): groups whose thumbnails are refreshed anyway,
+    // e.g. the ancestors of rows hidden / shown by the eye drag-toggle.
+    bool refreshInPlace(bool refreshThumbs = true, const QSet<quint64> *groupThumbs = nullptr);
     void updateLayerInsertIndicator(const QPoint &viewportPos);
     DragInsertIndicator *m_insert = nullptr;
     bool m_building = false;
+    // Click-and-drag across the eye / lock columns toggles several rows in one gesture (one undo step)
+    struct ToggleRow { int kind = 0; quint64 id = 0; int layer = -1; quint64 group = 0; };
+    bool dragTogglePress(const QPoint &viewportPos);
+    void dragToggleTo(int viewportY);
+    void dragToggleFinish();
+    QString dragToggleLabel() const;
+    bool dragToggleState(const ToggleRow &r) const;
+    void dragToggleApply(const ToggleRow &r, bool on);
+    QVector<QTreeWidgetItem *> visibleRows() const;
+    bool m_dtActive = false;      // left button went down on an eye / lock cell
+    int m_dtCol = -1;             // 0 eye, 1 lock
+    bool m_dtTarget = false;      // state every visited row is set to
+    int m_dtChanged = 0;
+    int m_dtLastRow = -1;         // visible-row index last visited (rows skipped between moves are filled in)
+    ToggleRow m_dtFirst;
+    bool m_dtSuppressClick = false;
+    QSet<quint64> m_dtVisited;    // row keys already set in this drag
+    QSet<quint64> m_dtThumbGroups;   // groups above the rows toggled in this drag (their thumbnails change)
+    void noteThumbGroups(const ToggleRow &r);
+    bool refreshDragToggles();       // refreshInPlace without leaf thumbnails, but with m_dtThumbGroups
 };
 
 class FramesPanel final : public DocPanel {
@@ -264,7 +316,7 @@ public:
     bool applyStyle(int index);
     // New Style from the first selected object (or the current fill/stroke colours when nothing is
     // selected); `fill` etc. pick the attributes (Fireworks' New Style dialog)
-    bool addStyle(const QString &name, bool fill, bool stroke, bool effects, bool text);
+    bool addStyle(const QString &name, bool fill, bool stroke, bool effects, bool text, bool opacityBlend = false, const QString &category = QString());
     int deleteStyles(QList<int> rows);   // returns how many went
     bool renameStyle(int index, const QString &name);
     bool moveStyle(int from, int to);
@@ -273,6 +325,21 @@ public:
     int importStyles(const QString &path, QString *err = nullptr);   // appended, names made unique
     bool exportStyles(const QString &path, QList<int> rows = {}, QString *err = nullptr);   // empty = all
     void newStyleDialog();
+    // Edit Style: name, category, which attributes it carries, and optionally redefine it from
+    // the selected object. Returns false when cancelled / invalid.
+    void editStyleDialog(int index);
+    bool editStyle(int index, const QString &name, const QString &category, bool fill, bool stroke, bool effects, bool text,
+                   bool opacityBlend, bool redefineFromSelection);
+    bool updateStyleFromSelection(int index);   // redefine the style's attributes from the selected object
+    // categories / collections
+    QStringList categories() const;              // All-less list: Built-in, Custom, then the others in use / created
+    QString categoryFilter() const { return m_category; }
+    void setCategoryFilter(const QString &category);   // empty or "All" shows everything
+    int visibleCount() const;
+    bool addCategory(const QString &name);
+    bool renameCategory(const QString &from, const QString &to);
+    bool deleteCategory(const QString &name);    // its styles go back to Built-in / Custom
+    int setStyleCategory(QList<int> rows, const QString &category);
     void deleteSelectedAsk();            // Delete key / trash button (asks unless testing)
     void renameDialog(int index);
     void reload();                       // re-read the library file
@@ -285,10 +352,16 @@ private:
     void syncOrderFromList();
     bool saveUser();
     QString uniqueName(const QString &base, int except = -1) const;
+    int styleIndexOfRow(int row) const;
+    void refreshCategories();
+    const VObject *sourceObject() const;
     QListWidget *m_list;
     QToolButton *m_new, *m_del, *m_opts;
+    QComboBox *m_catCombo = nullptr;
     QMenu *m_menu;
     QVector<Style> m_styles;
+    QStringList m_categories;   // user-created categories (may be empty)
+    QString m_category;         // current filter; empty = All
     bool m_filling = false;
 };
 

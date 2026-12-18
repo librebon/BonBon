@@ -4,7 +4,9 @@
 #include "Fills.h"
 #include "Render.h"
 #include "io/LwdFormat.h"
+#include <QBuffer>
 #include <QDir>
+#include <QHash>
 #include <QStandardPaths>
 #include <QFile>
 #include <QFileInfo>
@@ -32,7 +34,8 @@ void copyText(const VObject &from, VObject &to) {
 bool sameFill(const VObject &a, const VObject &b) {
     return a.fillOn == b.fillOn && a.fill == b.fill && a.fillKind == b.fillKind && a.gradient == b.gradient && a.gradP0 == b.gradP0
         && a.gradP1 == b.gradP1 && a.gradP2 == b.gradP2 && a.patternXform == b.patternXform && a.pattern == b.pattern && a.texture == b.texture && a.textureProc == b.textureProc && a.patternProc == b.patternProc
-        && a.textureAmount == b.textureAmount && a.feather == b.feather;
+        && a.textureAmount == b.textureAmount && a.feather == b.feather && a.antialias == b.antialias
+        && (a.fillKind != FillKind::Pattern || a.pattern != QLatin1String("Custom") || a.patternImage == b.patternImage);
 }
 bool sameStroke(const VObject &a, const VObject &b) { return a.strokeOn == b.strokeOn && a.stroke == b.stroke && a.strokeWidth == b.strokeWidth && a.strokeKind == b.strokeKind && a.strokeAlign == b.strokeAlign
     && a.strokeCustom == b.strokeCustom && a.strokeParams == b.strokeParams
@@ -58,20 +61,39 @@ Style Style::fromObject(const VObject &o, const QString &name) {
     copyStroke(o, s.attrs);
     copyText(o, s.attrs);
     s.attrs.effects = o.effects;
+    s.attrs.opacity = o.opacity;
+    s.attrs.blend = o.blend;
     s.hasText = o.type == ObjType::Text;
     if (o.type == ObjType::Bitmap) s.hasFill = s.hasStroke = false;
     return s;
 }
 
-bool Style::applyTo(VObject &o) const {
+namespace {
+// Applies to one object (not a group).
+bool applyOne(const Style &s, VObject &o) {
     if (o.isWeb()) return false;
     bool changed = false;
     const bool vector = o.isVector();
-    if (hasFill && vector && !sameFill(o, attrs)) { copyFill(attrs, o); changed = true; }
-    if (hasStroke && vector && !sameStroke(o, attrs)) { copyStroke(attrs, o); changed = true; }
-    if (hasEffects && !sameEffects(o.effects, attrs.effects)) { o.effects = attrs.effects; changed = true; }
-    if (hasText && o.type == ObjType::Text && !sameText(o, attrs)) { copyText(attrs, o); o.fitTextBox(); changed = true; }
+    if (s.hasFill && vector && !sameFill(o, s.attrs)) { copyFill(s.attrs, o); changed = true; }
+    if (s.hasStroke && vector && !sameStroke(o, s.attrs)) { copyStroke(s.attrs, o); changed = true; }
+    if (s.hasEffects && !sameEffects(o.effects, s.attrs.effects)) { o.effects = s.attrs.effects; changed = true; }
+    if (s.hasText && o.type == ObjType::Text && !sameText(o, s.attrs)) { copyText(s.attrs, o); o.fitTextBox(); changed = true; }
+    if (s.hasOpacityBlend && o.opacity != s.attrs.opacity) { o.opacity = s.attrs.opacity; changed = true; }
+    if (s.hasOpacityBlend && o.blend != s.attrs.blend) { o.blend = s.attrs.blend; changed = true; }
     return changed;
+}
+}
+
+bool Style::applyTo(VObject &o) const {
+    if (o.isWeb()) return false;
+    if (o.type == ObjType::Group) {
+        // A selected group: the style reaches every object inside it (as in Fireworks, where a
+        // style applied to a group styles its members).
+        bool changed = false;
+        for (VObject &c : o.children) changed |= applyTo(c);
+        return changed;
+    }
+    return applyOne(*this, o);
 }
 
 namespace styles {
@@ -156,6 +178,24 @@ QVector<Style> builtins() {
     text(QStringLiteral("Glowing Text"), QColor(Qt::white), {fx(EffectType::OuterGlow, [](LiveEffect &e) { e.color = QColor(0x33, 0x99, 0xff); e.width = 4; e.softness = 5; })}, true, false, 28);
     text(QStringLiteral("Embossed Text"), QColor(0x99, 0x99, 0x99), {fx(EffectType::RaisedEmboss, [](LiveEffect &e) { e.width = 2; })}, true, false, 32);
     text(QStringLiteral("Italic Caption"), QColor(0x55, 0x55, 0x55), {}, false, true, 14);
+    // built-in categories (collections)
+    static const QHash<QString, QString> cats{
+        {QStringLiteral("Plain Blue"), QStringLiteral("Basic")}, {QStringLiteral("Outline Only"), QStringLiteral("Basic")},
+        {QStringLiteral("Soft Shadow"), QStringLiteral("Basic")},
+        {QStringLiteral("Raised Button"), QStringLiteral("Plastic")}, {QStringLiteral("Orange Pop"), QStringLiteral("Plastic")},
+        {QStringLiteral("Inset Panel"), QStringLiteral("Plastic")}, {QStringLiteral("Sunken Well"), QStringLiteral("Plastic")},
+        {QStringLiteral("Aqua Gel"), QStringLiteral("Glass")},
+        {QStringLiteral("Chrome"), QStringLiteral("Chrome")}, {QStringLiteral("Silver Gradient"), QStringLiteral("Chrome")},
+        {QStringLiteral("Gold"), QStringLiteral("Chrome")}, {QStringLiteral("Copper Satin"), QStringLiteral("Chrome")},
+        {QStringLiteral("Neon Glow"), QStringLiteral("Glow")}, {QStringLiteral("Red Glow"), QStringLiteral("Glow")},
+        {QStringLiteral("Spectrum Cone"), QStringLiteral("Glow")},
+        {QStringLiteral("Embossed Stone"), QStringLiteral("Stone")}, {QStringLiteral("Carved"), QStringLiteral("Stone")},
+        {QStringLiteral("Bevelled Frame"), QStringLiteral("Stone")},
+        {QStringLiteral("Soft Focus"), QStringLiteral("Basic")}, {QStringLiteral("Cobalt Orb"), QStringLiteral("Glass")},
+        {QStringLiteral("Heading Shadow"), QStringLiteral("Text")}, {QStringLiteral("Glowing Text"), QStringLiteral("Text")},
+        {QStringLiteral("Embossed Text"), QStringLiteral("Text")}, {QStringLiteral("Italic Caption"), QStringLiteral("Text")},
+    };
+    for (Style &st : v) st.category = cats.value(st.name);
     return v;
 }
 
@@ -175,6 +215,16 @@ QJsonObject toJson(const Style &s) {
     QJsonObject j{{"name", s.name}, {"fill", s.hasFill}, {"stroke", s.hasStroke}, {"effects", s.hasEffects}, {"text", s.hasText},
             {"attributes", lwd::objectToJson(s.attrs)}};
     if (s.builtin) j["builtin"] = true;
+    if (s.hasOpacityBlend) j["opacityBlend"] = true;
+    if (!s.category.isEmpty()) j["category"] = s.category;
+    // a custom pattern image is a PNG inside the .lwd, so objectToJson drops it: keep it inline
+    if (s.attrs.fillKind == FillKind::Pattern && s.attrs.pattern == QLatin1String("Custom") && !s.attrs.patternImage.isNull()) {
+        QByteArray png;
+        QBuffer b(&png);
+        b.open(QIODevice::WriteOnly);
+        s.attrs.patternImage.save(&b, "PNG");
+        j["patternPng"] = QString::fromLatin1(png.toBase64());
+    }
     return j;
 }
 
@@ -186,6 +236,8 @@ bool fromJson(const QJsonObject &j, Style &s) {
     s.hasEffects = j["effects"].toBool(true);
     s.hasText = j["text"].toBool(false);
     s.builtin = j["builtin"].toBool(false);
+    s.hasOpacityBlend = j["opacityBlend"].toBool(false);
+    s.category = j["category"].toString().trimmed();
     VObject a;
     if (!lwd::objectFromJson(j["attributes"].toObject(), a)) return false;
     if (a.type != ObjType::Text) a.type = ObjType::Rect;
@@ -195,6 +247,10 @@ bool fromJson(const QJsonObject &j, Style &s) {
     a.fontSize = aj["fontSize"].toDouble(a.fontSize);
     a.bold = aj["bold"].toBool(a.bold);
     a.italic = aj["italic"].toBool(a.italic);
+    if (j.contains("patternPng")) {
+        const QImage img = QImage::fromData(QByteArray::fromBase64(j["patternPng"].toString().toLatin1()), "PNG");
+        if (!img.isNull()) a.patternImage = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    }
     s.attrs = a;
     return true;
 }
@@ -223,18 +279,37 @@ QJsonDocument readJson(const QString &path, QString *err) {
     if (doc.isNull() && err) *err = pe.errorString();
     return doc;
 }
-bool writeJson(const QString &path, const QVector<Style> &list, bool library, QString *err) {
+bool writeJson(const QString &path, const QVector<Style> &list, bool library, QString *err, const QStringList *cats = nullptr) {
     if (!QDir().mkpath(QFileInfo(path).absolutePath())) { if (err) *err = QStringLiteral("cannot create %1").arg(QFileInfo(path).absolutePath()); return false; }
     QJsonArray a;
     for (const Style &s : list) a.append(toJson(s));
     QJsonObject root{{"format", "libreworks-styles"}, {"version", 2}, {"styles", a}};
     if (library) root["library"] = true;
+    if (cats && !cats->isEmpty()) root["categories"] = QJsonArray::fromStringList(*cats);
     QSaveFile f(path);
     if (!f.open(QIODevice::WriteOnly)) { if (err) *err = f.errorString(); return false; }
     f.write(QJsonDocument(root).toJson());
     if (!f.commit()) { if (err) *err = f.errorString(); return false; }
     return true;
 }
+}
+
+QString builtinCategory() { return QStringLiteral("Built-in"); }
+QString customCategory() { return QStringLiteral("Custom"); }
+QString categoryOf(const Style &s) {
+    if (!s.category.isEmpty()) return s.category;
+    return s.builtin ? builtinCategory() : customCategory();
+}
+
+QStringList loadCategories() {
+    QStringList out;
+    if (!QFile::exists(userFile())) return out;
+    const QJsonDocument doc = readJson(userFile(), nullptr);
+    for (const auto &v : doc.object()["categories"].toArray()) {
+        const QString c = v.toString().trimmed();
+        if (!c.isEmpty() && !out.contains(c, Qt::CaseInsensitive)) out << c;
+    }
+    return out;
 }
 
 QVector<Style> loadLibrary(QString *err) {
@@ -253,6 +328,7 @@ QVector<Style> loadLibrary(QString *err) {
 }
 
 bool saveLibrary(const QVector<Style> &all, QString *err) { return writeJson(userFile(), all, true, err); }
+bool saveLibrary(const QVector<Style> &all, const QStringList &categories, QString *err) { return writeJson(userFile(), all, true, err, &categories); }
 
 bool exportFile(const QString &path, const QVector<Style> &list, QString *err) {
     QVector<Style> l = list;
@@ -283,6 +359,7 @@ QString describe(const Style &s) {
         parts << QStringLiteral("Effects: ") + fx.join(QStringLiteral(", "));
     }
     if (s.hasText) parts << QStringLiteral("Text");
+    if (s.hasOpacityBlend) parts << QStringLiteral("Opacity %1%").arg(s.attrs.opacity);
     return parts.isEmpty() ? QStringLiteral("No attributes") : parts.join(QStringLiteral("; "));
 }
 
@@ -316,6 +393,7 @@ QImage preview(const Style &s, int size) {
         o.strokeOn = false;
     }
     s.applyTo(o);
+    if (s.hasOpacityBlend) { o.opacity = s.attrs.opacity; o.blend = BlendMode::Normal; }
     if (s.hasText) { o.fontSize = size * 0.5; o.fitTextBox(); }
     const double pad = size * 0.2;
     if (s.hasText) o.rect.moveCenter(QPointF(size / 2.0, size / 2.0));

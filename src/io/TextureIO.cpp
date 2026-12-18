@@ -12,6 +12,7 @@
 #include <QPainter>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <zlib.h>
 #ifdef LW_HAVE_ZSTD
 #include <zstd.h>
@@ -519,20 +520,35 @@ bool readKtx2(const QByteArray &d, ImageSeq &out, QString *err) {
     QByteArray level;
     const QByteArray comp = d.mid(qsizetype(off), qsizetype(len));
     if (scheme == 0) level = comp;
-    else if (scheme == 2) {
+    else {
+        // ulen is untrusted: the decompressed level 0 holds layers * faces * depth slices of the
+        // (header-validated) surface size, so it cannot be larger than that. Never allocate from ulen
+        // beyond it.
+        Masks m0;
+        const quint64 surf = quint64(surfaceBytes(f, m0, w, h));
+        const quint64 big = std::numeric_limits<quint64>::max();
+        quint64 slices = quint64(layers) * quint64(faces);          // each <= 2^31, so the product fits
+        slices = slices > big / quint64(depth) ? big : slices * quint64(depth);
+        // an overflowed product is >= 2^64 bytes, far beyond any qsizetype, so it is rejected below
+        const quint64 expect = (surf && slices > big / surf) ? big : surf * slices;
+        if (ulen == 0 || ulen > expect || expect > quint64(std::numeric_limits<qsizetype>::max())) {
+            setErr(err, QStringLiteral("KTX2: bad uncompressed level size")); return false;
+        }
+        if (scheme == 2) {
 #ifdef LW_HAVE_ZSTD
-        level.resize(qsizetype(ulen));
-        const size_t r = ZSTD_decompress(level.data(), size_t(level.size()), comp.constData(), size_t(comp.size()));
-        if (ZSTD_isError(r)) { setErr(err, QStringLiteral("KTX2: zstd: %1").arg(QString::fromLatin1(ZSTD_getErrorName(r)))); return false; }
-        level.resize(qsizetype(r));
+            level.resize(qsizetype(ulen));   // ulen <= expected level size (checked above)
+            const size_t r = ZSTD_decompress(level.data(), size_t(level.size()), comp.constData(), size_t(comp.size()));
+            if (ZSTD_isError(r)) { setErr(err, QStringLiteral("KTX2: zstd: %1").arg(QString::fromLatin1(ZSTD_getErrorName(r)))); return false; }
+            level.resize(qsizetype(r));
 #else
-        setErr(err, QStringLiteral("KTX2: Zstandard support not built")); return false;
+            setErr(err, QStringLiteral("KTX2: Zstandard support not built")); return false;
 #endif
-    } else if (scheme == 3) {
-        level.resize(qsizetype(ulen));
-        uLongf dl = uLongf(ulen);
-        if (uncompress(reinterpret_cast<Bytef *>(level.data()), &dl, reinterpret_cast<const Bytef *>(comp.constData()), uLong(comp.size())) != Z_OK) { setErr(err, QStringLiteral("KTX2: zlib error")); return false; }
-    } else { setErr(err, QStringLiteral("KTX2: unknown supercompression %1").arg(scheme)); return false; }
+        } else if (scheme == 3) {
+            level.resize(qsizetype(ulen));   // ulen <= expected level size (checked above)
+            uLongf dl = uLongf(ulen);
+            if (uncompress(reinterpret_cast<Bytef *>(level.data()), &dl, reinterpret_cast<const Bytef *>(comp.constData()), uLong(comp.size())) != Z_OK) { setErr(err, QStringLiteral("KTX2: zlib error")); return false; }
+        } else { setErr(err, QStringLiteral("KTX2: unknown supercompression %1").arg(scheme)); return false; }
+    }
     Masks m;
     const qint64 surf = surfaceBytes(f, m, w, h);
     out.frames.clear();

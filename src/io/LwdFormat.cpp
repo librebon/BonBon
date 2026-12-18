@@ -915,8 +915,8 @@ Document *deserialize(const QByteArray &data, QString *err) {
         versionScope(qMax(1, root["version"].toInt(1)));
     auto *doc = new Document;
     DocState &s = doc->s;
-    s.width = qMax(1, root["width"].toInt(500));
-    s.height = qMax(1, root["height"].toInt(500));
+    s.width = qBound(1, root["width"].toInt(500), 32768);
+    s.height = qBound(1, root["height"].toInt(500), 32768);
     s.canvasColor = toCol(root["canvasColor"], Qt::white);
     s.loops = root["loops"].toInt();
     s.dpi = qBound(1.0, root["resolution"].toDouble(72), 100000.0);

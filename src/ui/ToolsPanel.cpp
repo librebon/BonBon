@@ -281,13 +281,11 @@ ToolsPanel::ToolsPanel(QWidget *parent) : QWidget(parent) {
         row->setSpacing(1);
         auto *hide = new QToolButton;
         hide->setIcon(icons::named(QStringLiteral("webhide")));
-        m_webHide = hide;
         hide->setToolTip(QStringLiteral("Hide slices and hotspots"));
         hide->setFixedSize(28, 22);
         hide->setAutoRaise(true);
         auto *show = new QToolButton;
         show->setIcon(icons::named(QStringLiteral("web")));
-        m_webShow = show;
         show->setToolTip(QStringLiteral("Show slices and hotspots"));
         show->setFixedSize(28, 22);
         show->setAutoRaise(true);

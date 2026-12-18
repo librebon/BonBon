@@ -222,7 +222,8 @@ bool exportImageMap(const Document &doc, const QString &htmlPath, const Options 
     return true;
 }
 
-bool exportHtml(const Document &orig, const QString &htmlPath, const Options &o, QString *err, QStringList *written) {
+bool exportHtml(const Document &orig, const QString &htmlPath, const Options &o, QString *err, QStringList *written,
+                QStringList *warnings) {
     Document work;
     work.s = orig.s;
     work.exportOptions = orig.exportOptions;
@@ -234,6 +235,7 @@ bool exportHtml(const Document &orig, const QString &htmlPath, const Options &o,
     if (!o.imagesDir.isEmpty() && !dir.mkpath(o.imagesDir)) { if (err) *err = QStringLiteral("cannot create %1").arg(dir.filePath(o.imagesDir)); return false; }
     const QString rel = o.imagesDir.isEmpty() ? QString() : o.imagesDir + QLatin1Char('/');
     Plan p = plan(doc, base);
+    if (warnings) *warnings = p.warnings;
 
     QVector<QImage> frames;
     for (int i = 0; i < doc.s.frames.size(); ++i) frames << doc.render(i, true);

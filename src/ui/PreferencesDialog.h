@@ -18,6 +18,7 @@ public:
     Prefs prefs() const;
     void setPrefs(const Prefs &p);
     void reject() override;        // Cancel also undoes the live theme preview
+    void restoreDefaultsForCurrentTab();   // Restore Defaults: only the tab that is showing
     // Themes > Custom from colour (the buttons prompt, then call these; tests call them directly)
     QString saveCustomAs(const QString &name);          // new named theme from the current seed; returns its id
     bool renameCustom(const QString &name);             // the selected named theme
@@ -36,6 +37,7 @@ private:
     QCheckBox *m_tabEraser = nullptr;
     void previewTheme();           // live apply of the Themes tab
     void syncPasteboard();
+    void syncAccent();
     void fillThemeCombo(const QString &select);
     theme::Spec *selectedSpec();   // the generated theme being edited (custom or named), or null
     void loadSeedControls();       // selected theme -> seed controls

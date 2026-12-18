@@ -18,6 +18,7 @@
 #include <QHBoxLayout>
 #include <QFileDialog>
 #include <QLineEdit>
+#include <QTabWidget>
 #include "DocumentView.h"
 #include "PopupSlider.h"
 #include "core/Document.h"
@@ -1577,7 +1578,7 @@ private:
 };
 
 // ---------------------------------------------------------------- SizeDialog
-SizeDialog::SizeDialog(bool canvas, int w, int h, QWidget *parent) : QDialog(parent), m_canvasMode(canvas), m_ow(w), m_oh(h) {
+SizeDialog::SizeDialog(bool canvas, int w, int h, QWidget *parent) : QDialog(parent), m_ow(w), m_oh(h) {
     setWindowTitle(canvas ? QStringLiteral("Canvas Size") : QStringLiteral("Image Size"));
     auto *f = new QFormLayout(this);
     f->addRow(new QLabel(QStringLiteral("Current size: %1 x %2 pixels").arg(w).arg(h)));
@@ -2666,42 +2667,220 @@ void ExportDialog::keyPressEvent(QKeyEvent *e) {
 // ---------------------------------------------------------------- helpers
 namespace dialogs {
 
+namespace {
+
+// Label of a catalog action for lists: menu commands that share a short name with a tool
+// (Modify > Transform > Scale vs the Scale tool) show their menu path.
+QString shortcutActionLabel(const shortcuts::ActionInfo &a, const QSet<QString> &toolLabels) {
+    if (a.category == QLatin1String("menu") && toolLabels.contains(a.label) && !a.menuPath.isEmpty())
+        return QString(a.menuPath).replace(QLatin1Char('/'), QStringLiteral(" \u203a "));
+    return a.label;
+}
+
+QString shortcutCategoryTitle(const QString &cat) {
+    if (cat == QLatin1String("menu")) return QStringLiteral("Menu Commands");
+    if (cat == QLatin1String("tools")) return QStringLiteral("Tools");
+    return QStringLiteral("Miscellaneous");
+}
+
+// Text shown in the Modifier column: the live binding when the note refers to a configurable key.
+QString modifierKeysText(const shortcuts::ModifierNote &n) {
+    auto &sm = shortcuts::Manager::get();
+    if (n.keyAction.isEmpty()) return n.keys;
+    if (n.keyAction == QLatin1String("canvas.nudge*") || n.keyAction == QLatin1String("canvas.nudge*10")) {
+        const QString suffix = n.keyAction.endsWith(QLatin1String("10")) ? QStringLiteral("10") : QString();
+        QStringList parts;
+        for (const char *dir : {"Left", "Right", "Up", "Down"}) {
+            const QString t = sm.displayShortcutText(QStringLiteral("canvas.nudge%1%2").arg(QLatin1String(dir), suffix));
+            if (!t.isEmpty()) parts << t;
+        }
+        return parts.isEmpty() ? QStringLiteral("(unassigned)") : parts.join(QStringLiteral("  "));
+    }
+    const QString t = sm.allShortcutText(n.keyAction);
+    if (t.isEmpty()) return QStringLiteral("(unassigned)");
+    if (n.keyAction == QLatin1String("canvas.tempPan")) return t + QStringLiteral(" (hold) + drag");
+    return t;
+}
+
+enum ShortcutFilter { FilterAll = 0, FilterAssigned, FilterUnassigned, FilterConflicts };
+
+} // namespace
+
+// Help > Keyboard Shortcuts (F1): searchable reference of the active shortcut set, with filters for
+// unassigned / conflicting bindings, and the tool & canvas modifier combinations. Built on demand.
 void showShortcuts(QWidget *parent) {
     QDialog d(parent);
     d.setObjectName(QStringLiteral("keyboardShortcutsDialog"));
     d.setWindowTitle(QStringLiteral("Keyboard Shortcuts"));
     auto *l = new QVBoxLayout(&d);
+    auto &sm = shortcuts::Manager::get();
+
+    auto *tabs = new QTabWidget;
+    tabs->setObjectName(QStringLiteral("shortcutsTabs"));
+    l->addWidget(tabs, 1);
+
+    // ---- Commands tab
+    auto *cmdPage = new QWidget;
+    auto *cv = new QVBoxLayout(cmdPage);
+    auto *filterRow = new QHBoxLayout;
+    auto *search = new QLineEdit;
+    search->setObjectName(QStringLiteral("shortcutsSearch"));
+    search->setPlaceholderText(QStringLiteral("Search commands or shortcuts"));
+    search->setClearButtonEnabled(true);
+    auto *filter = new QComboBox;
+    filter->setObjectName(QStringLiteral("shortcutsFilter"));
+    filter->addItems({QStringLiteral("All"), QStringLiteral("Assigned"), QStringLiteral("Unassigned"), QStringLiteral("Conflicts")});
+    filterRow->addWidget(new QLabel(QStringLiteral("Show:")));
+    filterRow->addWidget(filter);
+    filterRow->addWidget(search, 1);
+    cv->addLayout(filterRow);
+
     auto *t = new QTreeWidget;
     t->setObjectName(QStringLiteral("shortcutsTree"));
-    t->setHeaderLabels({QStringLiteral("Command"), QStringLiteral("Shortcut(s)")});
+    t->setHeaderLabels({QStringLiteral("Command"), QStringLiteral("Shortcut(s)"), QStringLiteral("Conflict")});
     t->setColumnWidth(0, 300);
-    auto &sm = shortcuts::Manager::get();
-    auto addRoot = [&](const QString &title, const QString &cat) {
-        auto *root = new QTreeWidgetItem(t, {title});
-        for (const shortcuts::ActionInfo &a : sm.catalog()) {
-            if (a.category != cat) continue;
-            QStringList parts;
-            for (const QKeySequence &k : sm.sequences(a.id)) parts << k.toString(QKeySequence::NativeText);
-            new QTreeWidgetItem(root, {a.label, parts.isEmpty() ? QStringLiteral("—") : parts.join(QStringLiteral(", "))});
-        }
-        root->setExpanded(true);
+    t->setColumnWidth(1, 150);
+    t->setRootIsDecorated(true);
+    t->setUniformRowHeights(true);
+    cv->addWidget(t, 1);
+    auto *summary = new QLabel;
+    summary->setObjectName(QStringLiteral("shortcutsSummary"));
+    cv->addWidget(summary);
+    tabs->addTab(cmdPage, QStringLiteral("&Commands"));
+
+    // ---- Modifier combinations tab
+    auto *modPage = new QWidget;
+    auto *mv = new QVBoxLayout(modPage);
+    auto *modSearch = new QLineEdit;
+    modSearch->setObjectName(QStringLiteral("shortcutsModifierSearch"));
+    modSearch->setPlaceholderText(QStringLiteral("Search modifier combinations"));
+    modSearch->setClearButtonEnabled(true);
+    mv->addWidget(modSearch);
+    auto *mt = new QTreeWidget;
+    mt->setObjectName(QStringLiteral("shortcutsModifierTree"));
+    mt->setHeaderLabels({QStringLiteral("When"), QStringLiteral("Keys"), QStringLiteral("Effect")});
+    mt->setColumnWidth(0, 330);
+    mt->setColumnWidth(1, 150);
+    mt->setRootIsDecorated(true);
+    auto *modNote = new QLabel(QStringLiteral("Modifiers held during a drag or click, and mouse / double-click combinations. "
+                                              "They are not shortcut bindings; keys named after a command follow that command's shortcut."));
+    modNote->setWordWrap(true);
+    mv->addWidget(mt, 1);
+    mv->addWidget(modNote);
+    tabs->addTab(modPage, QStringLiteral("&Tool && Canvas Modifiers"));
+
+    QSet<QString> toolLabels;
+    for (const shortcuts::ActionInfo &a : sm.catalog())
+        if (a.category == QLatin1String("tools")) toolLabels.insert(a.label);
+
+    auto labelOf = [&](const QString &id) {
+        for (const shortcuts::ActionInfo &a : sm.catalog())
+            if (a.id == id) return shortcutActionLabel(a, toolLabels);
+        return id;
     };
-    addRoot(QStringLiteral("Menu Commands"), QStringLiteral("menu"));
-    addRoot(QStringLiteral("Tools"), QStringLiteral("tools"));
-    addRoot(QStringLiteral("Miscellaneous"), QStringLiteral("misc"));
-    {
-        auto *root = new QTreeWidgetItem(t, {QStringLiteral("Modifiers (not editable)")});
-        root->setToolTip(0, QStringLiteral("Held during a drag or click. Not shortcut bindings."));
-        for (const shortcuts::ModifierNote &n : shortcuts::Manager::modifierNotes())
-            new QTreeWidgetItem(root, {QStringLiteral("%1 — %2").arg(n.when, n.effect), n.keys});
-        root->setExpanded(true);
-    }
-    l->addWidget(t, 1);
+
+    auto refillCommands = [&] {
+        const QColor conflictColor = shortcuts::conflictColor();
+        const QHash<QString, QStringList> clashes = sm.conflictMap();
+        t->clear();
+        const QString needle = search->text().trimmed();
+        const int mode = filter->currentIndex();
+        QHash<QString, QTreeWidgetItem *> roots;
+        QHash<QString, QTreeWidgetItem *> menuNodes;
+        menuNodes.clear();
+        int total = 0, assigned = 0, unassigned = 0, conflicts = 0, shown = 0;
+        QSet<QString> seen;
+        for (const shortcuts::ActionInfo &a : sm.catalog()) {
+            if (seen.contains(a.id) || !shortcuts::isConfigurableAction(a.id)) continue;
+            seen.insert(a.id);
+            if (isWebFeatureAction(a.id) && !webFeaturesEnabled()) continue;
+            const QString keys = sm.allShortcutText(a.id);
+            const QStringList clash = clashes.value(a.id);
+            ++total;
+            if (keys.isEmpty()) ++unassigned; else ++assigned;
+            if (!clash.isEmpty()) ++conflicts;
+            if (mode == FilterAssigned && keys.isEmpty()) continue;
+            if (mode == FilterUnassigned && !keys.isEmpty()) continue;
+            if (mode == FilterConflicts && clash.isEmpty()) continue;
+            const QString label = shortcutActionLabel(a, toolLabels);
+            if (!needle.isEmpty() && !label.contains(needle, Qt::CaseInsensitive) && !keys.contains(needle, Qt::CaseInsensitive)
+                && !a.menuPath.contains(needle, Qt::CaseInsensitive) && !a.id.contains(needle, Qt::CaseInsensitive))
+                continue;
+            ++shown;
+            const QString cat = a.category == QLatin1String("menu") || a.category == QLatin1String("tools") ? a.category : QStringLiteral("misc");
+            if (!roots.contains(cat)) {
+                auto *root = new QTreeWidgetItem(t, {shortcutCategoryTitle(cat)});
+                QFont f = root->font(0); f.setBold(true); root->setFont(0, f);
+                root->setFlags(root->flags() & ~Qt::ItemIsSelectable);
+                roots.insert(cat, root);
+                if (cat == QLatin1String("menu")) menuNodes.insert(QString(), root);
+            }
+            QTreeWidgetItem *parentItem = roots.value(cat);
+            if (cat == QLatin1String("menu") && !a.menuPath.isEmpty()) {
+                const QString path = a.menuPath.section(QLatin1Char('/'), 0, -2);
+                QTreeWidgetItem *p = roots.value(cat);
+                QString acc;
+                for (const QString &part : path.split(QLatin1Char('/'), Qt::SkipEmptyParts)) {
+                    acc = acc.isEmpty() ? part : acc + QLatin1Char('/') + part;
+                    if (!menuNodes.contains(acc)) menuNodes.insert(acc, new QTreeWidgetItem(p, {part}));
+                    p = menuNodes.value(acc);
+                }
+                parentItem = p;
+            }
+            QStringList clashLabels;
+            for (const QString &c : clash) clashLabels << labelOf(c);
+            auto *it = new QTreeWidgetItem(parentItem, {label, keys.isEmpty() ? QStringLiteral("\u2014") : keys,
+                                                        clash.isEmpty() ? QString() : QStringLiteral("\u26a0 Conflicts with %1").arg(clashLabels.join(QStringLiteral(", ")))});
+            it->setData(0, Qt::UserRole, a.id);
+            if (a.category == QLatin1String("menu") && !a.menuPath.isEmpty())
+                it->setToolTip(0, QString(a.menuPath).replace(QLatin1Char('/'), QStringLiteral(" \u203a ")));
+            if (keys.isEmpty()) it->setForeground(1, QBrush(QColor(0x88, 0x88, 0x88)));
+            if (!clash.isEmpty()) {
+                const QString tip = QStringLiteral("%1 is also used by: %2").arg(keys, clashLabels.join(QStringLiteral(", ")));
+                for (int c = 0; c < 3; ++c) { it->setForeground(c, QBrush(conflictColor)); it->setToolTip(c, tip); }
+                QFont f = it->font(2); f.setBold(true); it->setFont(2, f);
+            }
+        }
+        // keep a stable order: Menu Commands, Tools, Miscellaneous
+        t->expandAll();
+        summary->setText(QStringLiteral("%1 commands: %2 assigned, %3 unassigned, %4 with conflicts. Showing %5.")
+                             .arg(total).arg(assigned).arg(unassigned).arg(conflicts).arg(shown));
+    };
+
+    auto refillModifiers = [&] {
+        mt->clear();
+        const QString needle = modSearch->text().trimmed();
+        QHash<QString, QTreeWidgetItem *> groups;
+        for (const shortcuts::ModifierNote &n : shortcuts::Manager::modifierNotes()) {
+            const QString keys = modifierKeysText(n);
+            if (!needle.isEmpty() && !n.when.contains(needle, Qt::CaseInsensitive) && !keys.contains(needle, Qt::CaseInsensitive)
+                && !n.effect.contains(needle, Qt::CaseInsensitive) && !n.group.contains(needle, Qt::CaseInsensitive))
+                continue;
+            const QString g = n.group.isEmpty() ? QStringLiteral("Other") : n.group;
+            if (!groups.contains(g)) {
+                auto *root = new QTreeWidgetItem(mt, {g});
+                QFont f = root->font(0); f.setBold(true); root->setFont(0, f);
+                groups.insert(g, root);
+            }
+            auto *it = new QTreeWidgetItem(groups.value(g), {n.when, keys, n.effect});
+            if (!n.keyAction.isEmpty())
+                it->setToolTip(1, QStringLiteral("Follows the configurable shortcut of this command"));
+        }
+        mt->expandAll();
+    };
+
+    refillCommands();
+    refillModifiers();
+    QObject::connect(search, &QLineEdit::textChanged, &d, [&](const QString &) { refillCommands(); });
+    QObject::connect(filter, &QComboBox::currentIndexChanged, &d, [&](int) { refillCommands(); });
+    QObject::connect(modSearch, &QLineEdit::textChanged, &d, [&](const QString &) { refillModifiers(); });
+
     auto *row = new QHBoxLayout;
     auto *exp = new QPushButton(QStringLiteral("Export as HTML..."));
     exp->setObjectName(QStringLiteral("shortcutsExportHtml"));
-    auto *cfg = new QPushButton(QStringLiteral("Configure..."));
+    auto *cfg = new QPushButton(QStringLiteral("Customize Shortcuts\u2026"));
     cfg->setObjectName(QStringLiteral("shortcutsConfigure"));
+    cfg->setToolTip(QStringLiteral("Open Preferences \u203a Keyboard to change shortcuts or switch shortcut sets"));
     row->addWidget(exp);
     row->addWidget(cfg);
     row->addStretch();
@@ -2733,7 +2912,8 @@ void showShortcuts(QWidget *parent) {
             if (auto *mw = qobject_cast<MainWindow *>(parent)) shortcuts::Manager::get().apply(mw);
         }
     });
-    d.resize(640, 480);
+    d.resize(760, 560);
+    search->setFocus();
     d.exec();
 }
 } // namespace dialogs

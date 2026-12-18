@@ -8,6 +8,8 @@ class QListWidget;
 class QKeySequenceEdit;
 class QPushButton;
 class QLabel;
+class QLineEdit;
+class QComboBox;
 class MainWindow;
 
 // Preferences > Keyboard: Fireworks-style shortcut set editor (0.3.6).
@@ -17,6 +19,7 @@ public:
     explicit KeyboardPrefsPage(MainWindow *mw, QWidget *parent = nullptr);
     void refillSets();
     void refillTree();
+    void applyTreeFilter();   // search text + All / Assigned / Unassigned / Conflicts
 private:
     void updateSetButtons();
     void refillList();
@@ -41,6 +44,9 @@ private:
     QPushButton *m_dup = nullptr, *m_ren = nullptr, *m_del = nullptr, *m_add = nullptr, *m_rem = nullptr;
     QPushButton *m_primary = nullptr, *m_up = nullptr, *m_down = nullptr;
     QLabel *m_warn = nullptr;
+    QLineEdit *m_search = nullptr;
+    QComboBox *m_filter = nullptr;
+    QLabel *m_summary = nullptr;
     QString m_actionId;
     bool m_expandTouched = false;          // user expanded/collapsed during this dialog session
     QSet<QString> m_expandedPaths;         // paths to restore across refillTree when touched

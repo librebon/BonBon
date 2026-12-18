@@ -16,6 +16,7 @@ bool exists(const QString &id);
 // accent: optional override of the theme's accent / highlight colour.
 QMap<QString, QColor> roles(const QString &id, const QColor &accent = QColor());
 QColor pasteboard(const QString &id);
+QColor accent(const QString &id);      // the theme's own accent (as applied without a custom accent)
 // Follow system: a light theme while the desktop prefers light, a dark one while it prefers dark.
 // scheme: Qt::ColorScheme value (0 unknown, 1 light, 2 dark); -1 asks the platform (or the test override).
 QString resolve(const QString &id, bool followSystem, int scheme = -1);

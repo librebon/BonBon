@@ -9,6 +9,7 @@ class ZoomField;
 
 class QTabWidget;
 class QLabel;
+class QNetworkAccessManager;
 class QAction;
 #include <QMenu>
 class QActionGroup;
@@ -17,6 +18,7 @@ class ToolsPanel;
 class PropertyInspector;
 class CollapsiblePanel;
 class PanelStack;
+class PanelDockManager;
 class LayersPanel;
 class FramesPanel;
 class HistoryPanel;
@@ -51,6 +53,7 @@ public:
     static double stepTipSize(double v, int dir);
     QList<QString> actionIds() const { return m_actions.keys(); }
     CollapsiblePanel *panel(const QString &title) const;
+    PanelDockManager *docking() const { return m_docking; }   // panel drag / float / redock
     class FindPanel *findPanel() const { return m_find; }   // Window > Find & Replace
     QVector<Document *> documents() const;                  // open documents in tab order
     QStringList recentFiles() const;
@@ -61,6 +64,8 @@ public:
     void showCanvasContextMenu(const QPoint &globalPos);
     QMenu *lastContextMenu() const { return m_ctxMenu; }
     bool pasteAttributes();   // Edit > Paste Attributes
+    void newGuideDialog();    // View > Guides > New Guide...
+    void togglePanelsHidden(); // View > Hide Panels (F4)
 public slots:
     void refreshToolShortcutLabels(); // tips / flyout text from the shortcut registry
 
@@ -73,9 +78,12 @@ protected:
 private:
     QAction *act(const QString &id, const QString &text, const QKeySequence &key, std::function<void()> fn, const QString &icon = {});
     void buildMenus();
+    void checkForUpdates(); // Help > Check for Updates (network only on click)
     void addRecent(const QString &path);
     void rebuildRecent();
     QStringList m_recent;
+    QList<QPointer<QDockWidget>> m_hiddenDocks;   // docks hidden by View > Hide Panels
+    bool m_panelsHidden = false;
     QMenu *m_recentMenu = nullptr;
     QPointer<QMenu> m_ctxMenu;
     void buildDocks();
@@ -197,6 +205,7 @@ private:
     void pushSymbolEdit(Document *editor);
     QList<CollapsiblePanel *> m_panels;
     PanelStack *m_panelStack = nullptr;
+    PanelDockManager *m_docking = nullptr;
     QHash<QString, QAction *> m_actions;
     QActionGroup *m_viewModes;
     QLabel *m_statusPos, *m_statusSize;
@@ -205,6 +214,7 @@ public:
     ZoomField *zoomField() const { return m_statusZoom; }
 private:
     QString m_lastDir;
-    QStringList m_lastNotes;
     int m_untitled = 0;
+    QNetworkAccessManager *m_net = nullptr; // created on the first update check
+    bool m_updateCheckRunning = false;
 };

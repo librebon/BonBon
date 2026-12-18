@@ -95,8 +95,6 @@ public:
     bool consumeCancelled();
 signals:
     void orientationChanged(Qt::Orientation o);
-    void fineFactorChanged(double f);
-    void snapIncrementChanged(int n);
     void interactionStarted(QWidget *field);
     void interactionFinished(QWidget *field);
 private:

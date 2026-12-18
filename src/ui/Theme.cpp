@@ -616,6 +616,7 @@ QMap<QString, QColor> roles(const QString &id, const QColor &accentOverride) {
 }
 
 QColor pasteboard(const QString &id) { return source(id).pasteboard; }
+QColor accent(const QString &id) { return roles(id).value(QStringLiteral("accent")); }
 
 static int g_schemeOverride = -1;
 void setSystemSchemeOverride(int scheme) { g_schemeOverride = scheme; }

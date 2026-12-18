@@ -223,7 +223,6 @@ public:
     int resample() const;   // Image Size: Resample list entry (pixelscale); -1 for Canvas Size
     QPoint offsetFor(int oldW, int oldH) const;
 private:
-    bool m_canvasMode;
     int m_ow, m_oh;
     QSpinBox *m_w, *m_h;
     QCheckBox *m_constrain = nullptr;

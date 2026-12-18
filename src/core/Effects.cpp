@@ -360,7 +360,9 @@ static void sharpenImg(QImage &src, double radius, double amt, int threshold) {
 // High Pass: original minus its Gaussian blur, re-centred on 50% grey (alpha kept).
 QImage highPass(const QImage &srcIn, double radius, bool keepColor) {
     QImage src = srcIn.convertToFormat(QImage::Format_ARGB32);
-    QImage bl = srcIn.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+    // blur() works on (and converts to) premultiplied pixels; reuse the ARGB32 copy when the
+    // source is already ARGB32, otherwise convert exactly as before
+    QImage bl = srcIn.format() == QImage::Format_ARGB32 ? src : srcIn.convertToFormat(QImage::Format_ARGB32_Premultiplied);
     blur(bl, qMax(0.1, radius));
     bl = bl.convertToFormat(QImage::Format_ARGB32);
     QImage out(src.size(), QImage::Format_ARGB32);

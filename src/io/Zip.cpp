@@ -25,17 +25,47 @@ QByteArray deflateRaw(const QByteArray &in) {
     return out;
 }
 
+// expected comes from the untrusted central directory, so the output is not allocated from it
+// up front: deflate output is produced incrementally in chunks, never beyond the declared size
+// and never beyond kMaxEntrySize.
+constexpr qsizetype kMaxEntrySize = qsizetype(512) << 20;
+constexpr qsizetype kChunk = qsizetype(1) << 20;
+
 bool inflateRaw(const QByteArray &in, qsizetype expected, QByteArray &out) {
+    out.clear();
+    if (expected < 0 || expected > kMaxEntrySize) return false;
     z_stream zs{};
     if (inflateInit2(&zs, -15) != Z_OK) return false;
-    out.resize(expected);
+    out.reserve(qMin(expected, kChunk));
     zs.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(in.constData()));
     zs.avail_in = uInt(in.size());
-    zs.next_out = reinterpret_cast<Bytef *>(out.data());
-    zs.avail_out = uInt(out.size());
-    int r = inflate(&zs, Z_FINISH);
+    int r = Z_OK;
+    bool ok = true;
+    for (;;) {
+        // make room for at least one more byte (one past expected detects oversized output)
+        if (out.size() >= out.capacity()) {
+            const qsizetype want = qMin(expected + 1, out.size() + kChunk);
+            if (want <= out.size()) { ok = false; break; }
+            out.reserve(want);
+        }
+        const qsizetype have = out.size();
+        const qsizetype space = qMin(out.capacity(), expected + 1) - have;
+        if (space <= 0) { ok = false; break; }
+        out.resize(have + space);
+        zs.next_out = reinterpret_cast<Bytef *>(out.data() + have);
+        zs.avail_out = uInt(space);
+        const uInt before = zs.avail_in;
+        r = inflate(&zs, Z_NO_FLUSH);
+        out.resize(have + (space - qsizetype(zs.avail_out)));
+        if (out.size() > expected) { ok = false; break; }   // more data than declared
+        if (r == Z_STREAM_END) break;
+        if (r != Z_OK && r != Z_BUF_ERROR) { ok = false; break; }
+        if (zs.avail_in == 0 && zs.avail_out != 0) { ok = false; break; }   // truncated stream
+        if (zs.avail_in == before && zs.avail_out == uInt(space)) { ok = false; break; }   // no progress
+    }
     inflateEnd(&zs);
-    return r == Z_STREAM_END && qsizetype(zs.total_out) == expected;
+    if (!ok || r != Z_STREAM_END || out.size() != expected) { out.clear(); return false; }
+    return true;
 }
 }
 

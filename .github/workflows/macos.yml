@@ -1,0 +1,103 @@
+# Builds Bonbon for macOS (Apple Silicon) as a standalone .dmg.
+#
+# Triggers
+#   release: published   Creating a release in the GitHub web UI ("Publish release") starts this
+#                        workflow, which builds the .dmg and attaches it (plus SHA256SUMS-macos.txt)
+#                        to that release. Pushing a tag alone does not start it, so a release is
+#                        built once, not twice (a tag push plus the release event).
+#   workflow_dispatch    "Run workflow" button in the Actions tab. Builds the .dmg and keeps it as a
+#                        workflow artifact. If the optional "release_tag" input names an existing
+#                        release (e.g. v0.3.41), the .dmg is also attached to that release.
+name: macOS build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to attach the .dmg to (optional, e.g. v0.3.41)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: macos-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  dmg:
+    runs-on: macos-15   # Apple Silicon (arm64)
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies (Homebrew)
+        run: |
+          brew install cmake ninja pkg-config qt \
+            webp giflib libtiff libpng jpeg-turbo libavif jpeg-xl \
+            libheif libraw openexr zstd libimagequant zopfli highway
+          echo "QT_PREFIX=$(brew --prefix qt)" >> "$GITHUB_ENV"
+          echo "$(brew --prefix qt)/bin" >> "$GITHUB_PATH"
+
+      - name: Configure
+        run: |
+          cmake -S . -B build-macos-bonbon -G Ninja -DCMAKE_BUILD_TYPE=Release -DLW_BRAND=Bonbon \
+            -DCMAKE_PREFIX_PATH="$QT_PREFIX" -DCMAKE_OSX_DEPLOYMENT_TARGET="$MACOSX_DEPLOYMENT_TARGET"
+
+      - name: Build
+        run: cmake --build build-macos-bonbon -j"$(sysctl -n hw.ncpu)"
+
+      - name: Test (offscreen)
+        working-directory: build-macos-bonbon
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: ctest --output-on-failure -R '^(roundtrip|ui_smoke|ui_smoke_layout)$'
+
+      - name: Package .dmg
+        run: packaging/macos/build-dmg.sh bonbon build-macos-bonbon dist/macos
+
+      - name: Smoke-test the packaged app
+        run: |
+          DMG=$(ls dist/macos/Bonbon-*-macOS-*.dmg)
+          MP=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$MP" "$DMG"
+          codesign --verify --deep --strict "$MP/Bonbon.app"
+          "$MP/Bonbon.app/Contents/MacOS/bonbon" --version
+          QT_QPA_PLATFORM=offscreen "$MP/Bonbon.app/Contents/MacOS/bonbon" --screenshot "$RUNNER_TEMP/shot.png"
+          test -s "$RUNNER_TEMP/shot.png"
+          hdiutil detach "$MP"
+          ls -l dist/macos
+
+      - name: Checksums
+        working-directory: dist/macos
+        run: |
+          shasum -a 256 Bonbon-*-macOS-*.dmg | tee SHA256SUMS-macos.txt
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bonbon-macOS-dmg
+          path: |
+            dist/macos/Bonbon-*-macOS-*.dmg
+            dist/macos/SHA256SUMS-macos.txt
+          if-no-files-found: error
+
+      - name: Attach to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          TAG="${EVENT_TAG:-$INPUT_TAG}"
+          if [ -z "$TAG" ]; then
+            echo "No release tag: the .dmg is available as the workflow artifact."
+            exit 0
+          fi
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" dist/macos/Bonbon-*-macOS-*.dmg dist/macos/SHA256SUMS-macos.txt --clobber

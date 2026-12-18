@@ -1,6 +1,7 @@
 #include "core/Render.h"
 #include <QMap>
 #include "PropertyInspector.h"
+#include "Shortcuts.h"
 #include "DragReorder.h"
 #include "EditStrokeDialog.h"
 #include "core/AutoShape.h"
@@ -187,6 +188,10 @@ QWidget *PropertyInspector::buildDocPage() {
     fc->setObjectName(QStringLiteral("docFitCanvas"));
     fw->setObjectName(QStringLiteral("docFitToWindow"));
     fw->setToolTip(QStringLiteral("Resize the canvas to fill the current window at the current zoom, with no margin."));
+    shortcuts::bindShortcutTooltip(cs, QStringLiteral("Canvas Size..."), QStringLiteral("modify.canvassize"));
+    shortcuts::bindShortcutTooltip(is, QStringLiteral("Image Size..."), QStringLiteral("modify.imagesize"));
+    shortcuts::bindShortcutTooltip(fc, QStringLiteral("Fit Canvas"), QStringLiteral("modify.fit"));
+    shortcuts::bindShortcutTooltip(fw, fw->toolTip(), QStringLiteral("modify.fitToWindow"));
     g->addWidget(cs, 1, 2, 1, 2);
     g->addWidget(is, 1, 4);
     g->addWidget(fc, 1, 5);
@@ -1281,7 +1286,7 @@ void applyTipAndRestoreBrushCustom(brush::Category cat, int tip)
     if (it == appState().brushStrokeByTip.cend()) return;
     const stroke::Params &sp = it.value();
     if (sp.size > 0)
-        appState().brushSize = qBound(1, int(qRound(sp.size)), 1000);
+        appState().brushSize = qBound(1, qRound(sp.size), 1000);
     appState().brushEdge = sp.edge;
     appState().tipShape = sp.square ? 1 : 0;
     appState().brushTexture = sp.texture;
@@ -2257,7 +2262,7 @@ void PropertyInspector::applyStrokeParams(const stroke::Params &sp) {
         out.key = key;
         auto it = appState().brushStrokeByTip.constFind(key);
         if (it != appState().brushStrokeByTip.cend() && *it == out
-            && appState().brushSize == qBound(1, int(qRound(out.size > 0 ? out.size : appState().brushSize)), 1000)
+            && appState().brushSize == qBound(1, qRound(out.size > 0 ? out.size : appState().brushSize), 1000)
             && appState().brushEdge == out.edge
             && (appState().tipShape == 1) == out.square
             && appState().brushTexture == out.texture
@@ -2265,7 +2270,7 @@ void PropertyInspector::applyStrokeParams(const stroke::Params &sp) {
             return;
         appState().brushStrokeByTip.insert(key, out);
         if (out.size > 0)
-            appState().brushSize = qBound(1, int(qRound(out.size)), 1000);
+            appState().brushSize = qBound(1, qRound(out.size), 1000);
         appState().brushEdge = out.edge;
         appState().tipShape = out.square ? 1 : 0;
         appState().brushTexture = out.texture;

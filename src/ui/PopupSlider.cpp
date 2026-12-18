@@ -41,7 +41,6 @@ void PopupSliderHub::setFineFactor(double f) {
     f = std::isfinite(f) ? std::clamp(f, kMinFineFactor, 1.0) : kDefaultFineFactor;
     if (f == g_fineFactor) return;
     g_fineFactor = f;
-    emit instance()->fineFactorChanged(f);
 }
 
 double PopupSliderHub::fineStep(const QDoubleSpinBox *box) {
@@ -55,7 +54,6 @@ void PopupSliderHub::setSnapIncrement(int n) {
     n = qBound(1, n, 100);
     if (n == g_snapIncrement) return;
     g_snapIncrement = n;
-    emit instance()->snapIncrementChanged(n);
 }
 
 int PopupSliderHub::snapNearest(int v, int step) {

@@ -40,6 +40,7 @@ bool exportImageMap(const Document &doc, const QString &htmlPath, const Options 
                     QStringList *writtenFiles = nullptr);
 // The <area> element for a hotspot or slice, coordinates relative to `origin`.
 QString areaTag(const VObject &h, const QPointF &origin = {});
+// warnings (optional): the plan's warnings, e.g. overlapping slices that were left out.
 bool exportHtml(const Document &doc, const QString &htmlPath, const Options &o, QString *err = nullptr,
-                QStringList *writtenFiles = nullptr);
+                QStringList *writtenFiles = nullptr, QStringList *warnings = nullptr);
 }

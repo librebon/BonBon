@@ -122,7 +122,6 @@ void setSymbolBodyBlitCacheEnabled(bool on) {
     g_bodyEnabled.store(on, std::memory_order_relaxed);
     if (!on) clearSymbolBodyBlitCache();
 }
-bool symbolBodyBlitCacheEnabled() { return g_bodyEnabled.load(std::memory_order_relaxed); }
 int symbolBodyBlitCacheEntries() {
     QMutexLocker lock(&g_bodyMu);
     return g_bodyCache.count();
@@ -137,7 +136,6 @@ void setObjectVisualCacheEnabled(bool on) {
     g_visualEnabled.store(on, std::memory_order_relaxed);
     if (!on) clearObjectVisualCache();
 }
-bool objectVisualCacheEnabled() { return g_visualEnabled.load(std::memory_order_relaxed); }
 int objectVisualCacheEntries() {
     QMutexLocker lock(&g_visualMu);
     return g_visualCache.count();
@@ -154,6 +152,38 @@ QRectF snappedDeviceRect(const QTransform &t, const QRectF &r) {
     const double l = std::round(d.left()), tp = std::round(d.top());
     const double rt = qMax(l + 1, std::round(d.right())), b = qMax(tp + 1, std::round(d.bottom()));
     return QRectF(QPointF(l, tp), QPointF(rt, b));
+}
+
+// Quick Mask overlay (white = selected / clear, black / transparent = masked, 50 % red), cached
+// by the mask image's cacheKey and size so repaints reuse it while the mask is unchanged.
+QMutex g_quickMaskMu;
+QCache<QByteArray, QImage> g_quickMaskCache(64 * 1024);   // cost = KB
+
+QImage quickMaskOverlay(const QImage &image) {
+    QByteArray key;
+    key += QByteArray::number(image.cacheKey());
+    key += ':';
+    key += QByteArray::number(image.width());
+    key += 'x';
+    key += QByteArray::number(image.height());
+    {
+        QMutexLocker lock(&g_quickMaskMu);
+        if (const QImage *hit = g_quickMaskCache.object(key)) return *hit;
+    }
+    const QImage g = image.convertToFormat(QImage::Format_ARGB32);
+    QImage ov(g.size(), QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < g.height(); ++y) {
+        const QRgb *s = reinterpret_cast<const QRgb *>(g.constScanLine(y));
+        QRgb *d = reinterpret_cast<QRgb *>(ov.scanLine(y));
+        for (int x = 0; x < g.width(); ++x) {
+            const int v = (qGray(s[x]) * qAlpha(s[x]) + 127) / 255;
+            d[x] = qPremultiply(qRgba(255, 0, 0, (255 - v) / 2));
+        }
+    }
+    const int kb = qMax(1, int(ov.sizeInBytes() / 1024));
+    QMutexLocker lock(&g_quickMaskMu);
+    if (kb <= g_quickMaskCache.maxCost()) g_quickMaskCache.insert(key, new QImage(ov), kb);
+    return ov;
 }
 
 void drawBitmapImage(QPainter &p, const QRectF &r, const QImage &img, int method) {
@@ -294,17 +324,7 @@ void drawBase(QPainter &p, const VObject &o) {
     case ObjType::Bitmap:
         if (!o.image.isNull() && o.quickMask) {
             // Quick Mask: white = selected (clear), black / transparent = masked (50 % red)
-            const QImage g = o.image.convertToFormat(QImage::Format_ARGB32);
-            QImage ov(g.size(), QImage::Format_ARGB32_Premultiplied);
-            for (int y = 0; y < g.height(); ++y) {
-                const QRgb *s = reinterpret_cast<const QRgb *>(g.constScanLine(y));
-                QRgb *d = reinterpret_cast<QRgb *>(ov.scanLine(y));
-                for (int x = 0; x < g.width(); ++x) {
-                    const int v = (qGray(s[x]) * qAlpha(s[x]) + 127) / 255;
-                    d[x] = qPremultiply(qRgba(255, 0, 0, (255 - v) / 2));
-                }
-            }
-            p.drawImage(o.rect.normalized(), ov);
+            p.drawImage(o.rect.normalized(), quickMaskOverlay(o.image));
         } else if (!o.image.isNull()) {
             drawBitmapImage(p, o.rect.normalized(), o.image, o.effectiveInterpolation());
         }

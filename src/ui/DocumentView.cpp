@@ -766,14 +766,31 @@ double DocumentView::zoom() const { return m_mode == 0 ? m_canvas->zoom() : m_vi
 void DocumentView::zoomIn() { if (m_mode == 0) m_canvas->zoomIn(); else m_view->zoomIn(); }
 void DocumentView::zoomOut() { if (m_mode == 0) m_canvas->zoomOut(); else m_view->zoomOut(); }
 void DocumentView::setZoom(double z) { if (m_mode == 0) m_canvas->setZoom(z); else m_view->setView(z, m_view->center()); }
-void DocumentView::fitSelection() {
-    // the selected objects' bounds (or the pixel selection), else the whole document
+bool DocumentView::selectionTarget(QRectF *out) const {
+    // the selected objects' bounds (or the pixel selection); a horizontal / vertical line has a
+    // zero height / width but is still a selection
     Document *d = m_doc;
-    QRectF r = d->selectionBounds();
-    if (r.isEmpty() && !d->pixelSelection.isEmpty()) r = d->pixelSelection.boundingRect();
-    if (r.width() < 1 || r.height() < 1) { fit(); return; }
+    if (!d->selection.isEmpty()) { *out = d->selectionBounds().normalized(); return true; }
+    if (!d->pixelSelection.isEmpty()) { *out = d->pixelSelection.boundingRect(); return true; }
+    return false;
+}
+void DocumentView::fitSelection() {
+    QRectF r;
+    if (!selectionTarget(&r)) { fit(); return; }
     if (m_mode == 0) m_canvas->zoomToRect(r);
-    else m_view->zoomToRect(r.adjusted(-10 / m_view->zoom(), -10 / m_view->zoom(), 10 / m_view->zoom(), 10 / m_view->zoom()), paneArea());
+    else {
+        QRectF pr = r;
+        if (pr.width() < 1) pr.adjust(-0.5, 0, 0.5, 0);
+        if (pr.height() < 1) pr.adjust(0, -0.5, 0, 0.5);
+        m_view->zoomToRect(pr.adjusted(-10 / m_view->zoom(), -10 / m_view->zoom(), 10 / m_view->zoom(), 10 / m_view->zoom()), paneArea());
+    }
+}
+void DocumentView::centerSelection() {
+    QRectF r;
+    const bool have = selectionTarget(&r);
+    const QPointF c = !have ? QPointF(m_doc->s.width / 2.0, m_doc->s.height / 2.0) : r.center();
+    if (m_mode == 0) m_canvas->centerOn(c);
+    else m_view->setView(m_view->zoom(), c);
 }
 void DocumentView::fit() { if (m_mode == 0) m_canvas->fitToWindow(); else m_view->fit(paneArea()); }
 void DocumentView::actualSize() { if (m_mode == 0) m_canvas->actualSize(); else m_view->actualSize(); }

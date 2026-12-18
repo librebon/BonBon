@@ -130,8 +130,10 @@ public:
     void setZoom(double z);
     void fit();
     void fitSelection();   // zoom to the selection (Fit All when nothing is selected)
+    void centerSelection(); // pan so the selection is in the middle (zoom unchanged; canvas centre when nothing is selected)
     void actualSize();
     PreviewView *previewView() const { return m_view; }
+    bool selectionTarget(QRectF *out) const;   // object selection bounds, else the pixel selection; false when neither
     PreviewPane *previewPane(int mode, int index) const;
     void refresh();  // re-encode previews now
 signals:

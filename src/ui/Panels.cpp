@@ -1,7 +1,9 @@
 #include "Theme.h"
 #include "DragReorder.h"
+#include "PanelDocking.h"
 #include <QActionGroup>
 #include "Panels.h"
+#include <QJsonDocument>
 #include "Shortcuts.h"
 #include "Brand.h"
 #include "io/LwdFormat.h"
@@ -125,6 +127,63 @@ CollapsiblePanel::CollapsiblePanel(const QString &title, QWidget *body, QWidget 
     body->setAttribute(Qt::WA_StyledBackground);
     v->addWidget(body, 1);
     connect(m_header, &QToolButton::clicked, this, [this] { setCollapsed(!m_collapsed); });
+    // drag the header to dock / float the panel; right-click for the docking menu
+    m_header->installEventFilter(this);
+    m_header->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_header, &QWidget::customContextMenuRequested, this, [this](const QPoint &pos) {
+        if (PanelDockManager *m = dockManager()) m->showPanelMenu(this, m_header->mapToGlobal(pos));
+    });
+}
+
+PanelDockManager *CollapsiblePanel::dockManager() const {
+    auto *s = qobject_cast<PanelStack *>(parentWidget());
+    return s ? s->manager() : nullptr;
+}
+
+bool CollapsiblePanel::eventFilter(QObject *o, QEvent *e) {
+    if (o != m_header) return QWidget::eventFilter(o, e);
+    switch (e->type()) {
+    case QEvent::MouseButtonPress: {
+        auto *me = static_cast<QMouseEvent *>(e);
+        if (me->button() == Qt::LeftButton) {
+            m_headerPressed = true;
+            m_headerDragging = false;
+            m_pressGlobal = me->globalPosition().toPoint();
+        }
+        break;
+    }
+    case QEvent::MouseMove: {
+        auto *me = static_cast<QMouseEvent *>(e);
+        if (!m_headerPressed || !(me->buttons() & Qt::LeftButton)) break;
+        const QPoint g = me->globalPosition().toPoint();
+        if (!m_headerDragging) {
+            if ((g - m_pressGlobal).manhattanLength() < QApplication::startDragDistance()) break;
+            PanelDockManager *m = dockManager();
+            if (!m || !m->beginDrag(this, m_pressGlobal)) break;
+            m_headerDragging = true;
+            // not a click any more: the release must not collapse the panel
+            m_header->setDown(false);
+        }
+        if (PanelDockManager *m = dockManager(); m && m->isDragging()) m->dragMove(g);
+        return true;   // the button must not track the cursor (it would press itself again)
+    }
+    case QEvent::MouseButtonRelease: {
+        auto *me = static_cast<QMouseEvent *>(e);
+        if (me->button() != Qt::LeftButton) break;
+        m_headerPressed = false;
+        if (m_headerDragging) {
+            m_headerDragging = false;
+            m_header->setDown(false);
+            if (PanelDockManager *m = dockManager(); m && m->isDragging())
+                m->endDrag(me->globalPosition().toPoint());
+            // the button is no longer down, so it ignores this release (no click)
+        }
+        break;
+    }
+    default:
+        break;
+    }
+    return QWidget::eventFilter(o, e);
 }
 
 void CollapsiblePanel::setCollapsed(bool c) {
@@ -384,7 +443,7 @@ int PanelStack::minExpandedHeight(CollapsiblePanel *cp) const {
     if (cp->isContentSized())
         return contentHeight(cp);
     // Prefer the body's true minimum (list + button bar) so the bar can never
-    // be forced to overlap the list. kMinBody is only a floor for empty stubs.
+    // be forced to overlap the list.
     int hint = 0;
     if (QWidget *body = cp->body())
         hint = body->minimumSizeHint().height();
@@ -495,6 +554,7 @@ void PanelStack::applyHeights() {
     if (minimumHeight() != total) {
         setMinimumHeight(total);
         changed = true;
+        emit contentHeightChanged(total);
     }
     if (changed)
         updateGeometry();
@@ -506,7 +566,7 @@ bool PanelStack::dragBetween(CollapsiblePanel *above, int dy) {
     if (i < 0) return false;
     const int minA = minExpandedHeight(above);
     const int a = qMax(m_heights[i], minA);
-    const int na = qMax(minA, a + dy);
+    const int na = qBound(minA, a + dy, qMax(minA, kMaxPanelHeight));
     if (na == a) return false;
     m_heights[i] = na;
     applyHeights();
@@ -518,10 +578,10 @@ int PanelStack::storedHeight(CollapsiblePanel *cp) const {
     return i >= 0 ? m_heights[i] : 0;
 }
 
-void PanelStack::saveLayout(QSettings &st) const {
+void PanelStack::saveLayout(QSettings &st, bool clearFirst) const {
     st.beginGroup(QStringLiteral("workspace"));
     st.beginGroup(QStringLiteral("rightPanels"));
-    st.remove(QString());
+    if (clearFirst) st.remove(QString());
     for (int i = 0; i < m_panels.size(); ++i) {
         const QString key = m_panels[i]->title();
         st.setValue(key + QStringLiteral("/height"), m_heights[i]);
@@ -536,8 +596,12 @@ void PanelStack::restoreLayout(QSettings &st) {
     st.beginGroup(QStringLiteral("rightPanels"));
     for (int i = 0; i < m_panels.size(); ++i) {
         const QString key = m_panels[i]->title();
-        if (st.contains(key + QStringLiteral("/height")))
-            m_heights[i] = st.value(key + QStringLiteral("/height")).toInt();
+        if (st.contains(key + QStringLiteral("/height"))) {
+            // a bad or runaway saved height falls back to the default (applyHeights() raises
+            // anything below the panel's minimum)
+            const int h = st.value(key + QStringLiteral("/height")).toInt();
+            if (h > 0 && h <= kMaxPanelHeight) m_heights[i] = h;
+        }
         if (st.contains(key + QStringLiteral("/collapsed")))
             m_panels[i]->setCollapsed(st.value(key + QStringLiteral("/collapsed")).toBool());
     }
@@ -545,6 +609,84 @@ void PanelStack::restoreLayout(QSettings &st) {
     st.endGroup();
     refreshHandles();
     applyHeights();
+}
+
+void PanelStack::rebuildLayout() {
+    // Panels and handles in order, then the trailing stretch. Widgets are not deleted, only
+    // the layout items; surplus handles go, missing ones are made.
+    while (m_layout->count() > 1) delete m_layout->takeAt(0);
+    const int need = qMax(0, int(m_panels.size()) - 1);
+    while (m_handles.size() > need) delete m_handles.takeLast();
+    while (m_handles.size() < need) m_handles << new PanelSplitterHandle(this);
+    for (int i = 0; i < m_panels.size(); ++i) {
+        m_layout->insertWidget(m_layout->count() - 1, m_panels[i], 0);
+        if (i < need) {
+            m_handles[i]->onDrag = [this, i](int dy) {
+                if (i < m_panels.size()) dragBetween(m_panels[i], dy);
+            };
+            m_layout->insertWidget(m_layout->count() - 1, m_handles[i]);
+        }
+    }
+    refreshHandles();
+    applyHeights();
+}
+
+void PanelStack::insertPanel(CollapsiblePanel *cp, int index, int defaultStretch, int height) {
+    if (!cp || m_panels.contains(cp)) return;
+    index = std::clamp(index, 0, int(m_panels.size()));
+    m_panels.insert(index, cp);
+    m_defaultStretch.insert(index, defaultStretch);
+    const int defH = defaultStretch <= 0 ? 0 : (defaultStretch >= 3 ? 220 : 140);
+    m_heights.insert(index, height > 0 ? qMin(height, int(kMaxPanelHeight)) : defH);
+    connect(cp, &CollapsiblePanel::collapsedChanged, this, [this] { refreshHandles(); applyHeights(); });
+    rebuildLayout();
+    cp->show();
+    emit panelsChanged();
+}
+
+CollapsiblePanel *PanelStack::takePanel(CollapsiblePanel *cp, int *defaultStretch, int *height) {
+    const int i = m_panels.indexOf(cp);
+    if (i < 0) return nullptr;
+    disconnect(cp, &CollapsiblePanel::collapsedChanged, this, nullptr);
+    if (defaultStretch) *defaultStretch = m_defaultStretch[i];
+    if (height) *height = m_heights[i];
+    m_panels.removeAt(i);
+    m_defaultStretch.removeAt(i);
+    m_heights.removeAt(i);
+    m_layout->removeWidget(cp);
+    // the next stack fixes the height again; until then nothing pins it
+    cp->setMinimumHeight(0);
+    cp->setMaximumHeight(QWIDGETSIZE_MAX);
+    rebuildLayout();
+    emit panelsChanged();
+    return cp;
+}
+
+bool PanelStack::movePanel(CollapsiblePanel *cp, int toIndex) {
+    const int from = m_panels.indexOf(cp);
+    if (from < 0) return false;
+    toIndex = std::clamp(toIndex, 0, int(m_panels.size()));
+    const int dest = toIndex > from ? toIndex - 1 : toIndex;
+    if (dest == from) return false;
+    m_panels.move(from, dest);
+    m_defaultStretch.move(from, dest);
+    m_heights.move(from, dest);
+    rebuildLayout();
+    emit panelsChanged();
+    return true;
+}
+
+int PanelStack::insertionIndexAt(int y) const {
+    for (int i = 0; i < m_panels.size(); ++i)
+        if (y < m_panels[i]->geometry().center().y()) return i;
+    return int(m_panels.size());
+}
+
+int PanelStack::insertionLineY(int index) const {
+    if (m_panels.isEmpty()) return 0;
+    if (index <= 0) return m_panels.first()->geometry().top();
+    if (index >= m_panels.size()) return m_panels.last()->geometry().bottom() + 1;
+    return (m_panels[index - 1]->geometry().bottom() + 1 + m_panels[index]->geometry().top()) / 2;
 }
 
 // ---------------------------------------------------------------- DocPanel
@@ -857,6 +999,46 @@ LayersPanel::LayersPanel(QWidget *parent) : DocPanel(parent) {
 
 bool LayersPanel::eventFilter(QObject *o, QEvent *e) {
     if (o == m_tree->viewport() && e->type() == QEvent::Resize) fitNameColumn();
+    // Eye / lock columns: a press starts a click-or-drag toggle; moves while held carry it to other
+    // rows; the release commits. The press itself still reaches the tree (row selection as before).
+    if (o == m_tree->viewport() && m_doc) {
+        const QEvent::Type t = e->type();
+        if (t == QEvent::MouseButtonPress) {
+            auto *me = static_cast<QMouseEvent *>(e);
+            m_dtSuppressClick = false;
+            if (m_dtActive) dragToggleFinish();
+            if (me->button() == Qt::LeftButton && dragTogglePress(me->position().toPoint())) {
+                dragToggleApply(m_dtFirst, m_dtTarget);   // toggle the pressed row at once
+                m_dtSuppressClick = true;                 // its itemClicked on release must not toggle it back
+                refreshDragToggles();
+                m_doc->notifyChanged();
+                return false;
+            }
+        } else if (m_dtActive && t == QEvent::MouseMove) {
+            auto *me = static_cast<QMouseEvent *>(e);
+            if (!(me->buttons() & Qt::LeftButton)) { dragToggleFinish(); return false; }
+            dragToggleTo(int(me->position().y()));
+            return true;   // no drag-and-drop reorder, no rubber-band / selection change
+        } else if (m_dtActive && t == QEvent::MouseButtonRelease) {
+            auto *me = static_cast<QMouseEvent *>(e);
+            if (me->button() == Qt::LeftButton) {
+                // the release reaches the tree so it ends its press state; the toggle already
+                // happened on press, so the itemClicked it may emit is swallowed
+                dragToggleFinish();
+                return false;
+            }
+        } else if (t == QEvent::MouseButtonDblClick) {
+            // second press of a double-click on an eye / lock cell toggles again, as two clicks did before
+            auto *me = static_cast<QMouseEvent *>(e);
+            if (m_dtActive) dragToggleFinish();
+            if (me->button() == Qt::LeftButton && dragTogglePress(me->position().toPoint())) {
+                dragToggleApply(m_dtFirst, m_dtTarget);
+                m_dtSuppressClick = true;
+                refreshDragToggles();
+                m_doc->notifyChanged();
+            }
+        }
+    }
     if (o == m_tree->viewport() && e->type() == QEvent::MouseButtonDblClick) {
         // a double-click on the name (not the eye / lock columns, not the expand arrow) renames
         auto *me = static_cast<QMouseEvent *>(e);
@@ -913,6 +1095,148 @@ bool LayersPanel::eventFilter(QObject *o, QEvent *e) {
         }
     }
     return DocPanel::eventFilter(o, e);
+}
+
+// ---------------------------------------------------------------- Layers eye / lock drag toggle
+namespace {
+quint64 toggleRowKey(int kind, quint64 id, int layer) {
+    // layers are keyed by index (ids repeat across shared layers is not a concern, but indices are unique)
+    return kind == RowLayer ? (quint64(0x4c) << 56) | quint64(layer) : (quint64(kind + 1) << 56) | (id & ((quint64(1) << 56) - 1));
+}
+}
+
+QVector<QTreeWidgetItem *> LayersPanel::visibleRows() const {
+    QVector<QTreeWidgetItem *> rows;
+    std::function<void(QTreeWidgetItem *)> walk = [&](QTreeWidgetItem *it) {
+        rows.append(it);
+        if (!it->isExpanded()) return;
+        for (int i = 0; i < it->childCount(); ++i) walk(it->child(i));
+    };
+    for (int i = 0; i < m_tree->topLevelItemCount(); ++i) walk(m_tree->topLevelItem(i));
+    return rows;
+}
+
+bool LayersPanel::dragToggleState(const ToggleRow &r) const {
+    if (r.kind == RowLayer) {
+        if (r.layer < 0 || r.layer >= m_doc->s.layers.size()) return false;
+        return m_dtCol == 0 ? m_doc->s.layers[r.layer].visible : m_doc->s.layers[r.layer].locked;
+    }
+    if (r.kind == RowMask) {
+        const VObject *g = m_doc->find(r.group);
+        return g ? (m_dtCol == 0 ? g->maskEnabled : g->maskLinked) : false;
+    }
+    const VObject *o = m_doc->find(r.id);
+    return o ? (m_dtCol == 0 ? o->visible : o->locked) : false;
+}
+
+// A group's thumbnail shows its visible children, so hiding / showing a nested object (or
+// enabling / disabling a mask) changes the thumbnails of the groups above it.
+void LayersPanel::noteThumbGroups(const ToggleRow &r) {
+    if (!m_doc || m_dtCol != 0) return;   // lock changes never alter thumbnails
+    if (r.kind == RowLayer) {
+        // a layer row holds no thumbnail; if it shows one shared frame's objects, nothing nested
+        return;
+    }
+    quint64 id = r.kind == RowMask ? r.group : r.id;
+    if (r.kind == RowMask) m_dtThumbGroups.insert(r.group);
+    for (VObject *p = m_doc->parentGroup(id); p; p = m_doc->parentGroup(p->id)) m_dtThumbGroups.insert(p->id);
+}
+
+bool LayersPanel::refreshDragToggles() {
+    return refreshInPlace(false, &m_dtThumbGroups);
+}
+
+void LayersPanel::dragToggleApply(const ToggleRow &r, bool on) {
+    noteThumbGroups(r);
+    if (r.kind == RowLayer) {
+        if (r.layer < 0 || r.layer >= m_doc->s.layers.size()) return;
+        LayerInfo &li = m_doc->s.layers[r.layer];
+        bool &v = m_dtCol == 0 ? li.visible : li.locked;
+        if (v == on) return;
+        v = on;
+    } else if (r.kind == RowMask) {
+        VObject *g = m_doc->find(r.group);
+        if (!g) return;
+        bool &v = m_dtCol == 0 ? g->maskEnabled : g->maskLinked;
+        if (v == on) return;
+        v = on;
+    } else {
+        VObject *o = m_doc->find(r.id);
+        if (!o) return;
+        bool &v = m_dtCol == 0 ? o->visible : o->locked;
+        if (v == on) return;
+        v = on;
+    }
+    ++m_dtChanged;
+}
+
+bool LayersPanel::dragTogglePress(const QPoint &pos) {
+    m_dtActive = false;
+    const QModelIndex idx = m_tree->indexAt(pos);
+    if (!idx.isValid() || (idx.column() != 0 && idx.column() != 1)) return false;
+    QTreeWidgetItem *it = m_tree->itemFromIndex(idx);
+    if (!it) return false;
+    m_dtCol = idx.column();
+    m_dtFirst = {it->data(0, KindRole).toInt(), it->data(0, Qt::UserRole).toULongLong(),
+                 it->data(1, Qt::UserRole).toInt(), it->data(0, Qt::UserRole + 2).toULongLong()};
+    m_dtTarget = !dragToggleState(m_dtFirst);
+    m_dtVisited.clear();
+    m_dtVisited.insert(toggleRowKey(m_dtFirst.kind, m_dtFirst.id, m_dtFirst.layer));
+    m_dtThumbGroups.clear();
+    m_dtChanged = 0;
+    m_dtLastRow = visibleRows().indexOf(it);
+    m_dtActive = true;
+    return true;
+}
+
+void LayersPanel::dragToggleTo(int y) {
+    const QVector<QTreeWidgetItem *> rows = visibleRows();
+    int hit = -1;
+    for (int i = 0; i < rows.size(); ++i) {
+        const QRect vr = m_tree->visualItemRect(rows[i]);
+        if (y >= vr.top() && y <= vr.bottom()) { hit = i; break; }
+    }
+    if (hit < 0 || hit == m_dtLastRow) return;
+    const int from = m_dtLastRow < 0 ? hit : m_dtLastRow;
+    const int step = hit > from ? 1 : -1;
+    for (int i = from; ; i += step) {
+        QTreeWidgetItem *it = rows[i];
+        ToggleRow r{it->data(0, KindRole).toInt(), it->data(0, Qt::UserRole).toULongLong(),
+                    it->data(1, Qt::UserRole).toInt(), it->data(0, Qt::UserRole + 2).toULongLong()};
+        const quint64 key = toggleRowKey(r.kind, r.id, r.layer);
+        if (!m_dtVisited.contains(key)) {
+            m_dtVisited.insert(key);
+            dragToggleApply(r, m_dtTarget);
+        }
+        if (i == hit) break;
+    }
+    m_dtLastRow = hit;
+    // live feedback: icons in the panel and the canvas, without touching the undo history yet
+    refreshDragToggles();
+    m_tree->viewport()->repaint();
+    m_doc->notifyChanged();
+}
+
+QString LayersPanel::dragToggleLabel() const {
+    if (m_dtVisited.size() <= 1) {
+        if (m_dtFirst.kind == RowMask)
+            return m_dtCol == 0 ? (m_dtTarget ? QStringLiteral("Enable Mask") : QStringLiteral("Disable Mask"))
+                                : (m_dtTarget ? QStringLiteral("Link Mask") : QStringLiteral("Unlink Mask"));
+        if (m_dtFirst.kind == RowLayer)
+            return m_dtCol == 0 ? (m_dtTarget ? QStringLiteral("Show Layer") : QStringLiteral("Hide Layer"))
+                                : (m_dtTarget ? QStringLiteral("Lock Layer") : QStringLiteral("Unlock Layer"));
+        return m_dtCol == 0 ? (m_dtTarget ? QStringLiteral("Show Object") : QStringLiteral("Hide Object"))
+                            : (m_dtTarget ? QStringLiteral("Lock Object") : QStringLiteral("Unlock Object"));
+    }
+    if (m_dtCol == 0) return m_dtTarget ? QStringLiteral("Show Layers") : QStringLiteral("Hide Layers");
+    return m_dtTarget ? QStringLiteral("Lock Layers") : QStringLiteral("Unlock Layers");
+}
+
+void LayersPanel::dragToggleFinish() {
+    if (!m_dtActive) return;
+    m_dtActive = false;
+    if (!m_doc || m_dtChanged == 0) return;
+    m_doc->commit(dragToggleLabel());
 }
 
 bool LayersPanel::startRename(QTreeWidgetItem *it) {
@@ -1003,6 +1327,7 @@ void LayersPanel::deleteFromLayers()
 
 void LayersPanel::onClicked(QTreeWidgetItem *it, int col) {
     if (!m_doc || !it) return;
+    if (m_dtSuppressClick) { m_dtSuppressClick = false; return; }   // ended a drag across eye / lock
     const bool isLayer = !it->parent();
     const quint64 id = it->data(0, Qt::UserRole).toULongLong();
     const int layer = it->data(1, Qt::UserRole).toInt();
@@ -1093,7 +1418,7 @@ void LayersPanel::addObjectItem(QTreeWidgetItem *parent, const VObject &o, int l
     c->setExpanded(open);
 }
 
-bool LayersPanel::refreshInPlace() {
+bool LayersPanel::refreshInPlace(bool refreshThumbs, const QSet<quint64> *groupThumbs) {
     if (!m_doc || !m_tree || m_tree->topLevelItemCount() == 0) return false;
     if (m_doc->curFrame != m_builtFrame || m_doc->s.frames.isEmpty()) return false;
     if (m_tree->topLevelItemCount() != m_doc->s.layers.size()) return false;
@@ -1113,7 +1438,7 @@ bool LayersPanel::refreshInPlace() {
         const QString state = QStringLiteral("%1%2").arg(mode, grp.maskEnabled ? QString() : QStringLiteral(", disabled"));
         mr->setText(2, m.name.isEmpty() ? QStringLiteral("Mask: %1").arg(state) : QStringLiteral("%1 (Mask: %2)").arg(m.name, state));
         mr->setData(2, NameRole, m.name.isEmpty() ? QStringLiteral("Mask") : m.name);
-        applyThumb(mr, m, canvas, grp.maskMode);
+        if (refreshThumbs) applyThumb(mr, m, canvas, grp.maskMode);
         mr->setSelected(m_doc->selection.contains(m.id));
         return true;
     };
@@ -1128,7 +1453,8 @@ bool LayersPanel::refreshInPlace() {
         if (o.type == ObjType::Group) label += QStringLiteral(" (%1)").arg(o.children.size());
         c->setText(2, label);
         c->setData(2, NameRole, o.displayName());
-        applyThumb(c, o, canvas, -1);
+        if (refreshThumbs || (groupThumbs && o.type == ObjType::Group && groupThumbs->contains(o.id)))
+            applyThumb(c, o, canvas, -1);
         c->setSelected(m_doc->selection.contains(o.id));
         if (o.type == ObjType::Group) {
             QFont fi = c->font(2);
@@ -1599,9 +1925,12 @@ FramesPanel::FramesPanel(QWidget *parent) : DocPanel(parent) {
     v->addWidget(optsW);
     auto *bar = buttonBar(v);
     auto *prev = iconButton(QStringLiteral("prev"), QStringLiteral("Previous frame"));
+    shortcuts::bindShortcutTooltip(prev, QStringLiteral("Previous frame"), QStringLiteral("anim.prev"));
     m_play = iconButton(QStringLiteral("play"), QStringLiteral("Play / stop"));
     m_play->setObjectName(QStringLiteral("framesPlay"));
+    shortcuts::bindShortcutTooltip(m_play, QStringLiteral("Play / stop"), QStringLiteral("anim.play"));
     auto *next = iconButton(QStringLiteral("next"), QStringLiteral("Next frame"));
+    shortcuts::bindShortcutTooltip(next, QStringLiteral("Next frame"), QStringLiteral("anim.next"));
     auto *add = iconButton(QStringLiteral("frame"), QStringLiteral("New frame"));
     auto *dup = iconButton(QStringLiteral("dup"), QStringLiteral("Duplicate frame"));
     auto *del = iconButton(QStringLiteral("trash"), QStringLiteral("Delete frame"));
@@ -1867,7 +2196,7 @@ OptimizePanel::OptimizePanel(QWidget *parent) : DocPanel(parent) {
     auto *bar = buttonBar(v);
     auto *exp = new QToolButton;
     exp->setText(QStringLiteral("Export..."));
-    exp->setToolTip(QStringLiteral("Export with these settings (Ctrl+Shift+R)"));
+    shortcuts::bindShortcutTooltip(exp, QStringLiteral("Export with these settings"), QStringLiteral("file.export"));
     bar->addStretch();
     bar->addWidget(exp);
     connect(exp, &QToolButton::clicked, this, &OptimizePanel::exportRequested);
@@ -2039,46 +2368,37 @@ bool apply(Document *doc, int how, bool toCanvas) {
 
 AlignPanel::AlignPanel(QWidget *parent) : DocPanel(parent) {
     auto *v = new QVBoxLayout(this);
-    v->setContentsMargins(4, 2, 4, 2);
+    // Tight side margins so all eleven buttons fit on one row inside the 270 px right dock,
+    // even when the dock's 14 px vertical scrollbar is showing (256 px of content).
+    v->setContentsMargins(2, 2, 2, 2);
     v->setSpacing(2);
-    static const char *names[] = {"L", "C", "R", "T", "M", "B", "|↔|", "↕", "=W", "=H"};
     static const char *tips[] = {"Align left", "Align centre (vertical axis)", "Align right", "Align top", "Align middle (horizontal axis)",
                                  "Align bottom", "Distribute horizontally", "Distribute vertically", "Make same width", "Make same height"};
+    // Icon buttons (Fireworks-style align glyphs) instead of the old letter labels
+    // ("L", "C", "|↔|", "=W"...), which were easy to misread. Same fixed size for all ten.
     auto makeBtn = [](int i) {
         auto *b = new QToolButton;
-        b->setText(QString::fromUtf8(names[i]));
+        b->setObjectName(QStringLiteral("alignBtn%1").arg(i));
+        b->setIcon(icons::align(i));
+        b->setIconSize(QSize(16, 16));
         b->setToolTip(QString::fromLatin1(tips[i]));
+        b->setAccessibleName(QString::fromLatin1(tips[i]));
+        shortcuts::bindShortcutTooltip(b, QString::fromLatin1(tips[i]), QStringLiteral("align.%1").arg(i));
         b->setAutoRaise(true);
         b->setFocusPolicy(Qt::NoFocus);
-        b->setFixedHeight(22);
-        // Width follows the label. A shared 28px cap (used when this panel was
-        // condensed) is narrower than "|↔|" plus the theme's 2px padding and
-        // 1px border, so QToolButton elided it to "...".
-        b->ensurePolished();
-        const int tw = b->fontMetrics().horizontalAdvance(b->text());
-        // A couple of extra pixels so the trailing "|" of "|↔|" is not
-        // pressed against the 1px border (which made it look clipped).
-        b->setFixedWidth(qMax(24, qMax(b->sizeHint().width() + 4, tw + 14)));
+        b->setFixedSize(22, 22);
         return b;
     };
-    auto *row1 = new QHBoxLayout;
-    row1->setContentsMargins(0, 0, 0, 0);
-    row1->setSpacing(2);
-    for (int i = 0; i < 6; ++i) {
+    // One row: align (0-5), distribute (6-7), same size (8-9), To Canvas.
+    // 2*2 + 11*22 + 10*1 = 256 px.
+    auto *row = new QHBoxLayout;
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(1);
+    for (int i = 0; i < 10; ++i) {
         auto *b = makeBtn(i);
-        row1->addWidget(b);
+        row->addWidget(b);
         connect(b, &QToolButton::clicked, this, [this, i] { align(i); });
     }
-    v->addLayout(row1);
-    auto *row2 = new QHBoxLayout;
-    row2->setContentsMargins(0, 0, 0, 0);
-    row2->setSpacing(2);
-    for (int i = 6; i < 10; ++i) {
-        auto *b = makeBtn(i);
-        row2->addWidget(b);
-        connect(b, &QToolButton::clicked, this, [this, i] { align(i); });
-    }
-    row2->addStretch(1);
     m_toCanvas = new QToolButton;
     m_toCanvas->setObjectName(QStringLiteral("alignToCanvas"));
     m_toCanvas->setCheckable(true);
@@ -2086,10 +2406,11 @@ AlignPanel::AlignPanel(QWidget *parent) : DocPanel(parent) {
     m_toCanvas->setFocusPolicy(Qt::NoFocus);
     m_toCanvas->setIcon(icons::named(QStringLiteral("canvas")));
     m_toCanvas->setIconSize(QSize(16, 16));
-    m_toCanvas->setFixedSize(24, 22);
+    m_toCanvas->setFixedSize(22, 22);
     m_toCanvas->setToolTip(QStringLiteral("Align relative to the canvas instead of the selection"));
-    row2->addWidget(m_toCanvas, 0, Qt::AlignRight | Qt::AlignVCenter);
-    v->addLayout(row2);
+    row->addWidget(m_toCanvas);
+    row->addStretch(1);
+    v->addLayout(row);
     setDocument(nullptr);
 }
 
@@ -2115,19 +2436,44 @@ StylesPanel::StylesPanel(QWidget *parent) : DocPanel(parent) {
     m_list->setMaximumHeight(QWIDGETSIZE_MAX);
     m_list->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     m_list->setContextMenuPolicy(Qt::CustomContextMenu);
-    m_list->setToolTip(QStringLiteral("Click to select, double-click to apply to the selected objects. Drag to reorder."));
+    m_list->setToolTip(QStringLiteral("Click a style to apply it to the selected objects (Ctrl/Shift-click selects several styles). Drag to reorder."));
     m_list->installEventFilter(this);
+    {
+        auto *cr = new QHBoxLayout;
+        cr->setContentsMargins(3, 2, 3, 2);
+        cr->setSpacing(4);
+        auto *cl = new QLabel(QStringLiteral("Category:"));
+        m_catCombo = new QComboBox;
+        m_catCombo->setObjectName(QStringLiteral("stylesCategory"));
+        m_catCombo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        m_catCombo->setMinimumContentsLength(6);
+        m_catCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        m_catCombo->setToolTip(QStringLiteral("Show only the styles of one category. Categories are managed from the Styles options menu."));
+        cl->setBuddy(m_catCombo);
+        cr->addWidget(cl);
+        cr->addWidget(m_catCombo, 1);
+        v->addLayout(cr);
+        connect(m_catCombo, &QComboBox::currentIndexChanged, this, [this](int i) {
+            if (m_filling || i < 0) return;
+            m_category = i == 0 ? QString() : m_catCombo->itemText(i);
+            fillList();
+        });
+    }
     v->addWidget(m_list, 1);
     QHBoxLayout *bar = buttonBar(v);
     m_opts = new QToolButton;
     m_opts->setObjectName(QStringLiteral("stylesOptions"));
-    m_opts->setText(QStringLiteral("\u2630"));
+    // Drawn hamburger in the theme ink: the U+2630 text glyph depended on the font and
+    // rendered at inconsistent sizes / weights.
+    m_opts->setIcon(icons::optionsMenu());
+    m_opts->setIconSize(QSize(16, 16));
     m_opts->setAutoRaise(true);
     m_opts->setToolTip(QStringLiteral("Styles options: new, rename, reorder, delete, import, export, reset"));
     m_opts->setPopupMode(QToolButton::InstantPopup);
     bar->addWidget(m_opts);
     bar->addStretch();
-    m_new = iconButton(QStringLiteral("dup"), QStringLiteral("New Style: from the selected object, or from the current fill and stroke colours"));
+    // "layer" is the page-with-green-plus "new" glyph; "dup" (two pages) read as Duplicate.
+    m_new = iconButton(QStringLiteral("layer"), QStringLiteral("New Style: from the selected object, or from the current fill and stroke colours"));
     m_new->setObjectName(QStringLiteral("styleNew"));
     m_del = iconButton(QStringLiteral("trash"), QStringLiteral("Delete the selected styles (Delete)"));
     m_del->setObjectName(QStringLiteral("styleDelete"));
@@ -2144,8 +2490,13 @@ StylesPanel::StylesPanel(QWidget *parent) : DocPanel(parent) {
     QAction *aApply = add("styles.apply", QStringLiteral("Apply to Selection"), [this] { if (!selectedRows().isEmpty()) applyStyle(selectedRows().first()); });
     m_menu->addSeparator();
     add("styles.new", QStringLiteral("New Style..."), [this] { newStyleDialog(); });
+    QAction *aEdit = add("styles.edit", QStringLiteral("Edit Style..."), [this] { if (!selectedRows().isEmpty()) editStyleDialog(selectedRows().first()); });
+    QAction *aUpd = add("styles.update", QStringLiteral("Redefine Style from Selection"), [this] { if (!selectedRows().isEmpty()) updateStyleFromSelection(selectedRows().first()); });
     QAction *aDup = add("styles.duplicate", QStringLiteral("Duplicate Style"), [this] { if (!selectedRows().isEmpty()) duplicateStyle(selectedRows().first()); });
     QAction *aRen = add("styles.rename", QStringLiteral("Rename Style..."), [this] { if (!selectedRows().isEmpty()) renameDialog(selectedRows().first()); });
+    auto *moveMenu = m_menu->addMenu(QStringLiteral("Move to Category"));
+    moveMenu->setObjectName(QStringLiteral("stylesMoveToCategory"));
+    moveMenu->menuAction()->setObjectName(QStringLiteral("styles.moveToCategory"));
     QAction *aDel = add("styles.delete", QStringLiteral("Delete Styles"), [this] { deleteSelectedAsk(); });
     m_menu->addSeparator();
     QAction *aUp = add("styles.moveEarlier", QStringLiteral("Move Earlier"), [this] { const auto r = selectedRows(); if (!r.isEmpty()) moveStyle(r.first(), r.first() - 1); });
@@ -2165,6 +2516,28 @@ StylesPanel::StylesPanel(QWidget *parent) : DocPanel(parent) {
         if (!exportStyles(f, selectedRows(), &err)) QMessageBox::warning(this, QStringLiteral("Export Styles"), QStringLiteral("Could not export: %1").arg(err));
     });
     m_menu->addSeparator();
+    add("styles.newCategory", QStringLiteral("New Category..."), [this] {
+        bool ok = false;
+        const QString n = QInputDialog::getText(this, QStringLiteral("New Category"), QStringLiteral("Category name:"), QLineEdit::Normal, QString(), &ok).trimmed();
+        if (!ok || n.isEmpty()) return;
+        if (!addCategory(n)) QMessageBox::warning(this, QStringLiteral("New Category"), QStringLiteral("A category called “%1” already exists.").arg(n));
+        else setCategoryFilter(n);
+    });
+    QAction *aRenCat = add("styles.renameCategory", QStringLiteral("Rename Category..."), [this] {
+        if (m_category.isEmpty()) return;
+        bool ok = false;
+        const QString n = QInputDialog::getText(this, QStringLiteral("Rename Category"), QStringLiteral("Category name:"), QLineEdit::Normal, m_category, &ok).trimmed();
+        if (!ok || n.isEmpty() || n == m_category) return;
+        if (!renameCategory(m_category, n)) QMessageBox::warning(this, QStringLiteral("Rename Category"), QStringLiteral("A category called “%1” already exists.").arg(n));
+    });
+    QAction *aDelCat = add("styles.deleteCategory", QStringLiteral("Delete Category"), [this] {
+        if (m_category.isEmpty()) return;
+        if (!qApp->property("lw_testing").toBool()
+            && QMessageBox::question(this, QStringLiteral("Delete Category"), QStringLiteral("Delete the category “%1”? Its styles are kept and go back to Built-in / Custom.").arg(m_category)) != QMessageBox::Yes)
+            return;
+        deleteCategory(m_category);
+    });
+    m_menu->addSeparator();
     add("styles.reset", QStringLiteral("Reset Styles..."), [this] {
         if (!qApp->property("lw_testing").toBool()
             && QMessageBox::question(this, QStringLiteral("Reset Styles"), QStringLiteral("Restore the built-in styles (deleted, renamed or moved ones are put back)? Your own styles are kept.")) != QMessageBox::Yes)
@@ -2176,6 +2549,27 @@ StylesPanel::StylesPanel(QWidget *parent) : DocPanel(parent) {
         aApply->setEnabled(!r.isEmpty() && m_doc && !m_doc->selection.isEmpty());
         aDup->setEnabled(r.size() == 1);
         aRen->setEnabled(r.size() == 1);
+        aEdit->setEnabled(r.size() == 1);
+        aUpd->setEnabled(r.size() == 1 && m_doc && !m_doc->selectedEditable().isEmpty());
+        aRenCat->setEnabled(!m_category.isEmpty());
+        aDelCat->setEnabled(!m_category.isEmpty());
+        moveMenu->clear();
+        moveMenu->setEnabled(!r.isEmpty());
+        QStringList targets = categories();
+        targets.removeAll(styles::builtinCategory());
+        for (const QString &c : targets) {
+            QAction *a = moveMenu->addAction(c, this, [this, r, c] { setStyleCategory(r, c); });
+            a->setCheckable(true);
+            a->setChecked(std::all_of(r.begin(), r.end(), [&](int i) { return styles::categoryOf(m_styles[i]).compare(c, Qt::CaseInsensitive) == 0; }));
+        }
+        moveMenu->addSeparator();
+        moveMenu->addAction(QStringLiteral("New Category..."), this, [this, r] {
+            bool ok = false;
+            const QString n = QInputDialog::getText(this, QStringLiteral("New Category"), QStringLiteral("Category name:"), QLineEdit::Normal, QString(), &ok).trimmed();
+            if (!ok || n.isEmpty()) return;
+            addCategory(n);
+            setStyleCategory(r, n);
+        });
         aDel->setEnabled(!r.isEmpty());
         aUp->setEnabled(r.size() == 1 && r.first() > 0);
         aDown->setEnabled(r.size() == 1 && r.first() < m_styles.size() - 1);
@@ -2184,7 +2578,12 @@ StylesPanel::StylesPanel(QWidget *parent) : DocPanel(parent) {
     });
     m_opts->setMenu(m_menu);
 
-    connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *it) { applyStyle(m_list->row(it)); });
+    // Fireworks applies a style on a plain click; Ctrl/Shift-click only (multi-)selects styles
+    connect(m_list, &QListWidget::itemClicked, this, [this](QListWidgetItem *it) {
+        if (QApplication::keyboardModifiers() & (Qt::ControlModifier | Qt::ShiftModifier)) return;
+        applyStyle(it->data(Qt::UserRole + 1).toInt());
+    });
+    connect(m_list, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *it) { applyStyle(it->data(Qt::UserRole + 1).toInt()); });
     connect(m_list, &QListWidget::itemSelectionChanged, this, [this] { rebuild(); });
     connect(m_new, &QToolButton::clicked, this, &StylesPanel::newStyleDialog);
     connect(m_del, &QToolButton::clicked, this, &StylesPanel::deleteSelectedAsk);
@@ -2209,7 +2608,7 @@ bool StylesPanel::eventFilter(QObject *o, QEvent *e) {
         auto *k = static_cast<QKeyEvent *>(e);
         if (k->key() == Qt::Key_Delete || k->key() == Qt::Key_Backspace) { deleteSelectedAsk(); return true; }
         if (k->key() == Qt::Key_Return || k->key() == Qt::Key_Enter) {
-            if (QListWidgetItem *it = m_list->currentItem()) applyStyle(m_list->row(it));
+            if (QListWidgetItem *it = m_list->currentItem()) applyStyle(it->data(Qt::UserRole + 1).toInt());
             return true;
         }
         if (shortcuts::Manager::get().matches(QStringLiteral("panels.rename"), k)) {
@@ -2223,9 +2622,70 @@ bool StylesPanel::eventFilter(QObject *o, QEvent *e) {
 void StylesPanel::reload() {
     QString err;
     m_styles = styles::loadLibrary(&err);
+    m_categories = styles::loadCategories();
     if (!err.isEmpty()) qWarning("styles: %s", qPrintable(err));
+    refreshCategories();
     fillList();
 }
+
+QStringList StylesPanel::categories() const {
+    QStringList out{styles::builtinCategory(), styles::customCategory()};
+    auto addCat = [&](const QString &c) {
+        if (!c.isEmpty() && !out.contains(c, Qt::CaseInsensitive)) out << c;
+    };
+    for (const Style &s : m_styles) addCat(styles::categoryOf(s));
+    for (const QString &c : m_categories) addCat(c);
+    return out;
+}
+
+void StylesPanel::refreshCategories() {
+    if (!m_catCombo) return;
+    const bool was = m_filling;
+    m_filling = true;
+    m_catCombo->clear();
+    m_catCombo->addItem(QStringLiteral("All"));
+    m_catCombo->addItems(categories());
+    int idx = m_category.isEmpty() ? 0 : m_catCombo->findText(m_category, Qt::MatchFixedString);
+    if (idx < 0) { idx = 0; m_category.clear(); }
+    m_catCombo->setCurrentIndex(idx);
+    m_filling = was;
+}
+
+void StylesPanel::setCategoryFilter(const QString &category) {
+    const QString c = category.trimmed();
+    m_category = (c.isEmpty() || c.compare(QStringLiteral("All"), Qt::CaseInsensitive) == 0) ? QString() : c;
+    if (!m_category.isEmpty() && m_catCombo && m_catCombo->findText(m_category, Qt::MatchFixedString) < 0) {
+        // a category that does not exist yet: show nothing rather than everything
+    }
+    refreshCategories();
+    if (!m_category.isEmpty() && m_catCombo->findText(m_category, Qt::MatchFixedString) < 0) {
+        m_filling = true;
+        m_catCombo->addItem(m_category);
+        m_catCombo->setCurrentIndex(m_catCombo->count() - 1);
+        m_filling = false;
+    }
+    fillList();
+}
+
+int StylesPanel::visibleCount() const { return m_list->count(); }
+
+int StylesPanel::styleIndexOfRow(int row) const {
+    if (row < 0 || row >= m_list->count()) return -1;
+    return m_list->item(row)->data(Qt::UserRole + 1).toInt();
+}
+
+namespace {
+// 44 px style previews, keyed by the style's JSON (cheap to compare; rendering the preview is not).
+// An edited / redefined style gets a new key, so it is rendered again.
+QCache<QByteArray, QPixmap> g_stylePreviews(512);
+QPixmap cachedStylePreview(const Style &s) {
+    const QByteArray key = QJsonDocument(styles::toJson(s)).toJson(QJsonDocument::Compact);
+    if (const QPixmap *hit = g_stylePreviews.object(key)) return *hit;
+    QPixmap px = QPixmap::fromImage(styles::preview(s, 44));
+    g_stylePreviews.insert(key, new QPixmap(px), 1);
+    return px;
+}
+} // namespace
 
 void StylesPanel::fillList() {
     QSet<QString> sel;
@@ -2235,9 +2695,11 @@ void StylesPanel::fillList() {
     m_list->clear();
     for (int i = 0; i < m_styles.size(); ++i) {
         const Style &s = m_styles[i];
-        auto *it = new QListWidgetItem(QIcon(QPixmap::fromImage(styles::preview(s, 44))), QString());
-        it->setToolTip(QStringLiteral("<b>%1</b>%2<br>%3<br><i>Double-click to apply</i>")
-                           .arg(s.name.toHtmlEscaped(), s.builtin ? QStringLiteral(" (built-in)") : QString(), styles::describe(s).toHtmlEscaped()));
+        if (!m_category.isEmpty() && styles::categoryOf(s).compare(m_category, Qt::CaseInsensitive) != 0) continue;
+        auto *it = new QListWidgetItem(QIcon(cachedStylePreview(s)), QString());
+        it->setToolTip(QStringLiteral("<b>%1</b>%2<br>Category: %4<br>%3<br><i>Click to apply</i>")
+                           .arg(s.name.toHtmlEscaped(), s.builtin ? QStringLiteral(" (built-in)") : QString(), styles::describe(s).toHtmlEscaped(),
+                                styles::categoryOf(s).toHtmlEscaped()));
         it->setData(Qt::UserRole, s.name);
         it->setData(Qt::UserRole + 1, i);   // position in m_styles: drag-reorder maps back through it
         it->setData(Qt::AccessibleTextRole, s.name);
@@ -2251,25 +2713,34 @@ void StylesPanel::fillList() {
 }
 
 void StylesPanel::syncOrderFromList() {
-    if (m_filling || m_list->count() != m_styles.size()) return;
-    QVector<Style> out;
-    bool moved = false;
+    if (m_filling || m_list->count() == 0) return;
+    // With a category filter the visible rows are a subset: they are permuted among the
+    // positions they occupy in the library, the hidden styles stay where they are.
+    QVector<int> places, order;
     for (int r = 0; r < m_list->count(); ++r) {
         const int i = m_list->item(r)->data(Qt::UserRole + 1).toInt();
-        if (i < 0 || i >= m_styles.size()) return;
-        moved |= i != r;
-        out << m_styles[i];
+        if (i < 0 || i >= m_styles.size() || places.contains(i)) return;
+        places << i;
+        order << i;
+    }
+    std::sort(places.begin(), places.end());
+    QVector<Style> out = m_styles;
+    bool moved = false;
+    for (int r = 0; r < order.size(); ++r) {
+        moved |= order[r] != places[r];
+        out[places[r]] = m_styles[order[r]];
     }
     if (!moved) return;
     m_styles = out;
-    for (int r = 0; r < m_list->count(); ++r) m_list->item(r)->setData(Qt::UserRole + 1, r);
+    // keep each row mapped to its m_styles position (the visible rows' places when filtered)
+    for (int r = 0; r < m_list->count(); ++r) m_list->item(r)->setData(Qt::UserRole + 1, places[r]);
     saveUser();
     rebuild();
 }
 
 QList<int> StylesPanel::selectedRows() const {
     QList<int> r;
-    for (QListWidgetItem *it : m_list->selectedItems()) r << m_list->row(it);
+    for (QListWidgetItem *it : m_list->selectedItems()) r << it->data(Qt::UserRole + 1).toInt();
     std::sort(r.begin(), r.end());
     return r;
 }
@@ -2293,27 +2764,53 @@ QString StylesPanel::uniqueName(const QString &base0, int except) const {
     return name;
 }
 
+namespace {
+// Selected objects a style applies to: the outermost selected ones, so an object inside a
+// selected group is styled once, through its group.
+QVector<VObject *> styleTargets(Document *doc) {
+    QVector<VObject *> out;
+    if (!doc) return out;
+    for (VObject *o : doc->selectedOutermost())
+        if (!o->isWeb()) out << o;
+    return out;
+}
+// The object a new / redefined style is taken from: a selected group gives its first member.
+const VObject *styleSource(const VObject *o) {
+    while (o && o->type == ObjType::Group && !o->children.isEmpty()) o = &o->children.last();
+    return o;
+}
+}
+
 bool StylesPanel::applyStyle(int index) {
     if (!m_doc || index < 0 || index >= m_styles.size()) return false;
     bool any = false;
-    for (VObject *o : m_doc->selectedEditable()) any |= m_styles[index].applyTo(*o);
-    if (any) m_doc->commit(QStringLiteral("Apply Style"));
+    for (VObject *o : styleTargets(m_doc)) any |= m_styles[index].applyTo(*o);
+    if (any) {
+        m_doc->commit(QStringLiteral("Apply Style"));
+
+    }
     return any;
+}
+
+const VObject *StylesPanel::sourceObject() const {
+    if (!m_doc) return nullptr;
+    const auto sel = m_doc->selectedOutermost();
+    return sel.isEmpty() ? nullptr : styleSource(sel.first());
 }
 
 bool StylesPanel::saveUser() {
     QString err;
-    if (!styles::saveLibrary(m_styles, &err)) {
+    if (!styles::saveLibrary(m_styles, m_categories, &err)) {
         qWarning("styles: %s", qPrintable(err));
         return false;
     }
     return true;
 }
 
-bool StylesPanel::addStyle(const QString &name0, bool fill, bool stroke, bool effects, bool text) {
-    const auto sel = m_doc ? m_doc->selectedEditable() : QVector<VObject *>();
+bool StylesPanel::addStyle(const QString &name0, bool fill, bool stroke, bool effects, bool text, bool opacityBlend, const QString &category) {
+    const VObject *so = sourceObject();
     VObject src;
-    if (!sel.isEmpty()) src = *sel.first();
+    if (so) src = *so;
     else {   // no selection: the current fill and stroke colours
         src.type = ObjType::Rect;
         src.fillOn = appState().fillOn;
@@ -2328,11 +2825,24 @@ bool StylesPanel::addStyle(const QString &name0, bool fill, bool stroke, bool ef
     s.hasStroke = stroke;
     s.hasEffects = effects;
     s.hasText = text && src.type == ObjType::Text;
+    s.hasOpacityBlend = opacityBlend;
+    // category: the one picked in the dialog, else the category shown (unless All or Built-in)
+    QString c = category.trimmed();
+    if (c.isEmpty() && !m_category.isEmpty()) c = m_category;
+    if (!c.isEmpty() && c.compare(styles::customCategory(), Qt::CaseInsensitive) != 0 && c.compare(styles::builtinCategory(), Qt::CaseInsensitive) != 0
+        && c.compare(QStringLiteral("All"), Qt::CaseInsensitive) != 0) {
+        s.category = c;
+        if (!categories().contains(c, Qt::CaseInsensitive)) m_categories << c;
+    }
     m_styles << s;
+    refreshCategories();
     fillList();
     m_list->clearSelection();
-    m_list->item(m_styles.size() - 1)->setSelected(true);
-    m_list->setCurrentRow(m_styles.size() - 1, QItemSelectionModel::NoUpdate);
+    for (int k = 0; k < m_list->count(); ++k)
+        if (styleIndexOfRow(k) == m_styles.size() - 1) {
+            m_list->item(k)->setSelected(true);
+            m_list->setCurrentRow(k, QItemSelectionModel::NoUpdate);
+        }
     return saveUser();
 }
 
@@ -2344,6 +2854,7 @@ int StylesPanel::deleteStyles(QList<int> rows) {
         if (rows[i] >= 0 && rows[i] < m_styles.size()) { m_styles.remove(rows[i]); ++n; }
     if (!n) return 0;
     m_list->clearSelection();
+    refreshCategories();
     fillList();
     saveUser();
     return n;
@@ -2360,8 +2871,9 @@ void StylesPanel::deleteSelectedAsk() {
     }
     const int first = rows.first();
     deleteStyles(rows);
-    if (!m_styles.isEmpty()) {   // keep a selection so Delete can be pressed again
-        const int r = qMin(first, int(m_styles.size()) - 1);
+    if (m_list->count() > 0) {   // keep a selection so Delete can be pressed again
+        int r = m_list->count() - 1;
+        for (int k = 0; k < m_list->count(); ++k) if (styleIndexOfRow(k) >= first) { r = k; break; }
         m_list->item(r)->setSelected(true);
         m_list->setCurrentRow(r, QItemSelectionModel::NoUpdate);
     }
@@ -2385,12 +2897,25 @@ void StylesPanel::renameDialog(int index) {
 }
 
 bool StylesPanel::moveStyle(int from, int to) {
+    if (!m_category.isEmpty()) {
+        // filtered: move past the neighbouring visible style
+        QVector<int> vis;
+        for (int k = 0; k < m_list->count(); ++k) vis << styleIndexOfRow(k);
+        const int a = vis.indexOf(from);
+        if (a < 0) return false;
+        const int b = a + (to > from ? 1 : -1);
+        if (b < 0 || b >= vis.size()) return false;
+        to = vis[b];
+    }
     if (from < 0 || from >= m_styles.size() || to < 0 || to >= m_styles.size() || from == to) return false;
     m_styles.move(from, to);
     m_list->clearSelection();
     fillList();
-    m_list->item(to)->setSelected(true);
-    m_list->setCurrentRow(to, QItemSelectionModel::NoUpdate);
+    for (int k = 0; k < m_list->count(); ++k)
+        if (styleIndexOfRow(k) == to) {
+            m_list->item(k)->setSelected(true);
+            m_list->setCurrentRow(k, QItemSelectionModel::NoUpdate);
+        }
     return saveUser();
 }
 
@@ -2402,7 +2927,8 @@ bool StylesPanel::duplicateStyle(int index) {
     m_styles.insert(index + 1, s);
     m_list->clearSelection();
     fillList();
-    m_list->item(index + 1)->setSelected(true);
+    for (int k = 0; k < m_list->count(); ++k)
+        if (styleIndexOfRow(k) == index + 1) m_list->item(k)->setSelected(true);
     return saveUser();
 }
 
@@ -2428,7 +2954,8 @@ int StylesPanel::importStyles(const QString &path, QString *err) {
     if (in.isEmpty()) return 0;
     m_list->clearSelection();
     fillList();
-    for (int i = m_styles.size() - in.size(); i < m_styles.size(); ++i) m_list->item(i)->setSelected(true);
+    for (int k = 0; k < m_list->count(); ++k)
+        if (styleIndexOfRow(k) >= m_styles.size() - in.size()) m_list->item(k)->setSelected(true);
     saveUser();
     return in.size();
 }
@@ -2440,8 +2967,111 @@ bool StylesPanel::exportStyles(const QString &path, QList<int> rows, QString *er
     return styles::exportFile(path, list, err);
 }
 
+
+
+bool StylesPanel::addCategory(const QString &name) {
+    const QString n = name.trimmed();
+    if (n.isEmpty() || n.compare(QStringLiteral("All"), Qt::CaseInsensitive) == 0) return false;
+    if (categories().contains(n, Qt::CaseInsensitive)) return false;
+    m_categories << n;
+    refreshCategories();
+    return saveUser();
+}
+
+bool StylesPanel::renameCategory(const QString &from, const QString &to) {
+    const QString t = to.trimmed();
+    if (from.isEmpty() || t.isEmpty() || t.compare(QStringLiteral("All"), Qt::CaseInsensitive) == 0) return false;
+    if (from.compare(t, Qt::CaseInsensitive) != 0 && categories().contains(t, Qt::CaseInsensitive)) return false;
+    for (Style &s : m_styles)
+        if (styles::categoryOf(s).compare(from, Qt::CaseInsensitive) == 0) s.category = t;
+    for (QString &c : m_categories)
+        if (c.compare(from, Qt::CaseInsensitive) == 0) c = t;
+    if (!m_categories.contains(t, Qt::CaseInsensitive)) m_categories << t;
+    // renaming a default category: remember nothing else; styles carry the new name
+    if (m_category.compare(from, Qt::CaseInsensitive) == 0) m_category = t;
+    refreshCategories();
+    fillList();
+    return saveUser();
+}
+
+bool StylesPanel::deleteCategory(const QString &name) {
+    if (name.isEmpty() || !categories().contains(name, Qt::CaseInsensitive)) return false;
+    for (Style &s : m_styles)
+        if (!s.category.isEmpty() && s.category.compare(name, Qt::CaseInsensitive) == 0) s.category.clear();
+    for (int i = m_categories.size() - 1; i >= 0; --i)
+        if (m_categories[i].compare(name, Qt::CaseInsensitive) == 0) m_categories.removeAt(i);
+    // Built-in / Custom come back as the defaults of their styles; a deleted default category
+    // would reappear, so deleting Built-in / Custom only works once it has been renamed.
+    if (m_category.compare(name, Qt::CaseInsensitive) == 0) m_category.clear();
+    refreshCategories();
+    fillList();
+    return saveUser();
+}
+
+int StylesPanel::setStyleCategory(QList<int> rows, const QString &category) {
+    const QString c = category.trimmed();
+    int n = 0;
+    for (int i : rows) {
+        if (i < 0 || i >= m_styles.size()) continue;
+        Style &s = m_styles[i];
+        const QString def = s.builtin ? styles::builtinCategory() : styles::customCategory();
+        const QString want = (c.isEmpty() || c.compare(def, Qt::CaseInsensitive) == 0) ? QString() : c;
+        if (s.category != want) { s.category = want; ++n; }
+    }
+    refreshCategories();
+    fillList();
+    saveUser();
+    return n;
+}
+
+bool StylesPanel::updateStyleFromSelection(int index) {
+    if (index < 0 || index >= m_styles.size()) return false;
+    const VObject *so = sourceObject();
+    if (!so) return false;
+    Style &st = m_styles[index];
+    Style fresh = Style::fromObject(*so, st.name);
+    fresh.builtin = st.builtin;
+    fresh.category = st.category;
+    fresh.hasFill = st.hasFill && so->isVector();
+    fresh.hasStroke = st.hasStroke && so->isVector();
+    fresh.hasEffects = st.hasEffects;
+    fresh.hasText = st.hasText && so->type == ObjType::Text;
+    fresh.hasOpacityBlend = st.hasOpacityBlend;
+    if (!fresh.hasFill && !fresh.hasStroke && !fresh.hasEffects && !fresh.hasText && !fresh.hasOpacityBlend) fresh.hasEffects = true;
+    st = fresh;
+    fillList();
+    return saveUser();
+}
+
+bool StylesPanel::editStyle(int index, const QString &name, const QString &category, bool fill, bool stroke, bool effects, bool text,
+                            bool opacityBlend, bool redefineFromSelection) {
+    if (index < 0 || index >= m_styles.size()) return false;
+    const QString n = name.trimmed();
+    if (n.isEmpty() || (indexOf(n) >= 0 && indexOf(n) != index)) return false;
+    Style &st = m_styles[index];
+    if (redefineFromSelection) {
+        if (const VObject *so = sourceObject()) {
+            Style fresh = Style::fromObject(*so, n);
+            fresh.builtin = st.builtin;
+            st.attrs = fresh.attrs;
+        }
+    }
+    st.name = n;
+    const QString c = category.trimmed();
+    const QString def = st.builtin ? styles::builtinCategory() : styles::customCategory();
+    st.category = (c.isEmpty() || c.compare(def, Qt::CaseInsensitive) == 0) ? QString() : c;
+    st.hasFill = fill;
+    st.hasStroke = stroke;
+    st.hasEffects = effects;
+    st.hasText = text && st.attrs.type == ObjType::Text;
+    st.hasOpacityBlend = opacityBlend;
+    refreshCategories();
+    fillList();
+    return saveUser();
+}
+
 void StylesPanel::newStyleDialog() {
-    const VObject *o = m_doc && !m_doc->selectedEditable().isEmpty() ? m_doc->selectedEditable().first() : nullptr;
+    const VObject *o = sourceObject();
     QDialog dlg(this);
     dlg.setObjectName(QStringLiteral("newStyleDialog"));
     dlg.setWindowTitle(QStringLiteral("New Style"));
@@ -2449,6 +3079,17 @@ void StylesPanel::newStyleDialog() {
     auto *name = new QLineEdit(uniqueName(QStringLiteral("Style %1").arg(m_styles.size() + 1)));
     name->setObjectName(QStringLiteral("styleName"));
     f->addRow(QStringLiteral("Name:"), name);
+    auto *cat = new QComboBox;
+    cat->setObjectName(QStringLiteral("styleCategory"));
+    cat->setEditable(true);
+    {
+        QStringList cs = categories();
+        cs.removeAll(styles::builtinCategory());
+        cat->addItems(cs);
+        const QString init = (!m_category.isEmpty() && m_category.compare(styles::builtinCategory(), Qt::CaseInsensitive) != 0) ? m_category : styles::customCategory();
+        cat->setCurrentText(init);
+    }
+    f->addRow(QStringLiteral("Category:"), cat);
     if (!o) {
         auto *l = new QLabel(QStringLiteral("Nothing is selected: the style takes the current fill and stroke colours."));
         l->setObjectName(QStringLiteral("styleFromColours"));
@@ -2468,13 +3109,101 @@ void StylesPanel::newStyleDialog() {
     QCheckBox *fx = box("styleEffects", QStringLiteral("Effect"), true);
     QCheckBox *text = box("styleText", QStringLiteral("Text font, size and style"), o && o->type == ObjType::Text);
     text->setEnabled(o && o->type == ObjType::Text);
+    QCheckBox *ob = box("styleOpacityBlend", QStringLiteral("Opacity and blend mode"), false);
+    {
+        auto *pv = new QLabel;
+        pv->setObjectName(QStringLiteral("stylePreview"));
+        pv->setFixedSize(48, 48);
+        auto updatePreview = [=, this] {
+            VObject src;
+            if (o) src = *o;
+            else {
+                src.type = ObjType::Rect;
+                src.fillOn = appState().fillOn; src.fill = appState().fill;
+                src.strokeOn = appState().strokeOn; src.stroke = appState().stroke;
+                src.strokeWidth = appState().strokeWidth; src.strokeKind = appState().strokeKind;
+            }
+            Style ps = Style::fromObject(src, QStringLiteral("preview"));
+            ps.hasFill = fill->isChecked();
+            ps.hasStroke = stroke->isChecked();
+            ps.hasEffects = fx->isChecked();
+            ps.hasText = text->isChecked() && src.type == ObjType::Text;
+            ps.hasOpacityBlend = ob->isChecked();
+            pv->setPixmap(QPixmap::fromImage(styles::preview(ps, 44)));
+        };
+        for (QCheckBox *c : {fill, stroke, fx, text, ob}) connect(c, &QCheckBox::toggled, &dlg, updatePreview);
+        updatePreview();
+        f->addRow(QStringLiteral("Preview:"), pv);
+    }
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     f->addRow(bb);
     if (dlg.exec() != QDialog::Accepted) return;
-    if (!addStyle(name->text(), fill->isChecked(), stroke->isChecked(), fx->isChecked(), text->isChecked()))
+    if (!addStyle(name->text(), fill->isChecked(), stroke->isChecked(), fx->isChecked(), text->isChecked(), ob->isChecked(), cat->currentText()))
         QMessageBox::warning(this, QStringLiteral("New Style"), QStringLiteral("Could not save the style to %1.").arg(styles::userFile()));
+}
+
+void StylesPanel::editStyleDialog(int index) {
+    if (index < 0 || index >= m_styles.size()) return;
+    const Style st = m_styles[index];
+    const VObject *o = sourceObject();
+    QDialog dlg(this);
+    dlg.setObjectName(QStringLiteral("editStyleDialog"));
+    dlg.setWindowTitle(QStringLiteral("Edit Style"));
+    auto *f = new QFormLayout(&dlg);
+    auto *name = new QLineEdit(st.name);
+    name->setObjectName(QStringLiteral("styleName"));
+    f->addRow(QStringLiteral("Name:"), name);
+    auto *cat = new QComboBox;
+    cat->setObjectName(QStringLiteral("styleCategory"));
+    cat->setEditable(true);
+    cat->addItems(categories());
+    cat->setCurrentText(styles::categoryOf(st));
+    f->addRow(QStringLiteral("Category:"), cat);
+    auto box = [&](const char *obj, const QString &label, bool on) {
+        auto *c = new QCheckBox(label);
+        c->setObjectName(QString::fromLatin1(obj));
+        c->setChecked(on);
+        f->addRow(QString(), c);
+        return c;
+    };
+    QCheckBox *fill = box("styleFill", QStringLiteral("Fill type and colour"), st.hasFill);
+    QCheckBox *stroke = box("styleStroke", QStringLiteral("Stroke type and colour"), st.hasStroke);
+    QCheckBox *fx = box("styleEffects", QStringLiteral("Effect"), st.hasEffects);
+    QCheckBox *text = box("styleText", QStringLiteral("Text font, size and style"), st.hasText);
+    QCheckBox *ob = box("styleOpacityBlend", QStringLiteral("Opacity and blend mode"), st.hasOpacityBlend);
+    auto *redef = new QCheckBox(o ? QStringLiteral("Redefine from the selected object") : QStringLiteral("Redefine from the selected object (nothing selected)"));
+    redef->setObjectName(QStringLiteral("styleRedefine"));
+    redef->setEnabled(o != nullptr);
+    f->addRow(QString(), redef);
+    auto *pv = new QLabel;
+    pv->setObjectName(QStringLiteral("stylePreview"));
+    pv->setFixedSize(48, 48);
+    auto updatePreview = [=, this] {
+        Style ps = st;
+        if (redef->isChecked() && o) {
+            Style fresh = Style::fromObject(*o, st.name);
+            ps.attrs = fresh.attrs;
+        }
+        ps.hasFill = fill->isChecked();
+        ps.hasStroke = stroke->isChecked();
+        ps.hasEffects = fx->isChecked();
+        ps.hasText = text->isChecked() && ps.attrs.type == ObjType::Text;
+        ps.hasOpacityBlend = ob->isChecked();
+        pv->setPixmap(QPixmap::fromImage(styles::preview(ps, 44)));
+    };
+    for (QCheckBox *c : {fill, stroke, fx, text, ob, redef}) connect(c, &QCheckBox::toggled, &dlg, updatePreview);
+    updatePreview();
+    f->addRow(QStringLiteral("Preview:"), pv);
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    f->addRow(bb);
+    if (dlg.exec() != QDialog::Accepted) return;
+    if (!editStyle(index, name->text(), cat->currentText(), fill->isChecked(), stroke->isChecked(), fx->isChecked(), text->isChecked(),
+                   ob->isChecked(), redef->isChecked()))
+        QMessageBox::warning(this, QStringLiteral("Edit Style"), QStringLiteral("Could not change the style: the name is empty or already used, or it could not be saved."));
 }
 
 // ---------------------------------------------------------------- StubPanel

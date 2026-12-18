@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(Libreworks VERSION 0.3.40 LANGUAGES C CXX)
+project(Libreworks VERSION 0.3.42 LANGUAGES C CXX)
 
 include(cmake/LwBrand.cmake)
 configure_file(${CMAKE_SOURCE_DIR}/src/brand/Brand.h.in
@@ -15,7 +15,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Test Concurrent Svg)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Test Concurrent Svg)
 find_package(PkgConfig REQUIRED)
 find_package(ZLIB REQUIRED)
 pkg_check_modules(WEBP REQUIRED IMPORTED_TARGET libwebp libwebpdemux libwebpmux)
@@ -31,7 +31,8 @@ pkg_check_modules(LIBRAW IMPORTED_TARGET libraw_r)
 pkg_check_modules(OPENEXR IMPORTED_TARGET OpenEXR)
 pkg_check_modules(ZSTD IMPORTED_TARGET libzstd)
 pkg_check_modules(IMAGEQUANT IMPORTED_TARGET imagequant)
-find_path(ZOPFLIPNG_INCLUDE_DIR zopfli/zopflipng_lib.h)
+# Debian/MSYS2 install the zopfli headers in include/zopfli/, Homebrew's zopfli formula in include/.
+find_path(ZOPFLIPNG_INCLUDE_DIR NAMES zopfli/zopflipng_lib.h zopflipng_lib.h)
 find_library(ZOPFLIPNG_LIBRARY zopflipng)
 option(LW_STRICT_WARNINGS "Extra warnings for LibreWorks' own code (-Wshadow, -Wuseless-cast, -Wnon-virtual-dtor, ...)" OFF)
 option(LW_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (debug/CI)" OFF)
@@ -123,6 +124,16 @@ if(IMAGEQUANT_FOUND)
   target_compile_definitions(lwcore PUBLIC LW_HAVE_IMAGEQUANT=1)
 endif()
 if(ZOPFLIPNG_INCLUDE_DIR AND ZOPFLIPNG_LIBRARY)
+  if(EXISTS "${ZOPFLIPNG_INCLUDE_DIR}/zopflipng_lib.h" AND NOT EXISTS "${ZOPFLIPNG_INCLUDE_DIR}/zopfli/zopflipng_lib.h")
+    # Flat layout (Homebrew): PngIO.cpp includes <zopfli/zopflipng_lib.h>, so expose the headers under zopfli/.
+    file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated/zopfli)
+    foreach(_h zopflipng_lib.h zopfli.h)
+      if(EXISTS "${ZOPFLIPNG_INCLUDE_DIR}/${_h}")
+        configure_file("${ZOPFLIPNG_INCLUDE_DIR}/${_h}" ${CMAKE_BINARY_DIR}/generated/zopfli/${_h} COPYONLY)
+      endif()
+    endforeach()
+    set(ZOPFLIPNG_INCLUDE_DIR ${CMAKE_BINARY_DIR}/generated)
+  endif()
   target_include_directories(lwcore PRIVATE ${ZOPFLIPNG_INCLUDE_DIR})
   target_link_libraries(lwcore PUBLIC ${ZOPFLIPNG_LIBRARY})
   target_compile_definitions(lwcore PUBLIC LW_HAVE_ZOPFLI=1)
@@ -164,6 +175,52 @@ if(LW_BUILD_JPEG_ENCODERS AND WIN32)
   add_dependencies(lwcore mozjpeg_ext jpegli_ext)
   target_compile_definitions(lwcore PUBLIC LW_JPEG_ENCODER_BUILD_DIR="${LW_JPEG_ENC_DIR}")
   install(FILES ${LW_JPEG_ENC_DIR}/lw-mozjpeg.dll ${LW_JPEG_ENC_DIR}/lw-jpegli.dll DESTINATION jpeg-encoders)
+elseif(LW_BUILD_JPEG_ENCODERS AND APPLE)
+  # macOS: the same private libraries as .dylibs, loaded with dlopen(RTLD_LOCAL) (see JpegIO.cpp).
+  # Mach-O uses a two-level namespace, so each library's jpeg_* calls bind to its own definitions
+  # and cannot clash with the libjpeg-turbo that Qt / the app link against (no RTLD_DEEPBIND needed).
+  # Built with the libjpeg 6.2 API/ABI like Linux. WITH_SIMD=OFF, so no nasm is needed (arm64 uses
+  # mozjpeg's C code; jpegli gets NEON through Highway).
+  include(ExternalProject)
+  set(LW_JPEG_ENC_DIR ${CMAKE_BINARY_DIR}/jpeg-encoders)
+  # Pass on the architecture / deployment target chosen for the app (ExternalProject does not inherit them).
+  set(_lw_macargs)
+  if(CMAKE_OSX_ARCHITECTURES)
+    list(APPEND _lw_macargs "-DCMAKE_OSX_ARCHITECTURES=${CMAKE_OSX_ARCHITECTURES}")
+  endif()
+  if(CMAKE_OSX_DEPLOYMENT_TARGET)
+    list(APPEND _lw_macargs "-DCMAKE_OSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  endif()
+  ExternalProject_Add(mozjpeg_ext
+    URL ${CMAKE_SOURCE_DIR}/third_party/archives/mozjpeg-4.1.5.tar.gz
+    CMAKE_ARGS ${_lw_macargs} -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DENABLE_SHARED=ON -DENABLE_STATIC=OFF
+               -DPNG_SUPPORTED=OFF -DWITH_TURBOJPEG=OFF -DWITH_JAVA=OFF -DWITH_SIMD=OFF -DREQUIRE_SIMD=OFF
+               -DWITH_ARITH_ENC=OFF -DWITH_ARITH_DEC=OFF -DWITH_12BIT=OFF -DWITH_MEM_SRCDST=ON
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target jpeg
+    INSTALL_COMMAND ${CMAKE_COMMAND} -DLW_SRC_DIR=<BINARY_DIR> -DLW_DST=${LW_JPEG_ENC_DIR}/liblw-mozjpeg.dylib
+                    -DLW_ID=@rpath/liblw-mozjpeg.dylib -P ${CMAKE_SOURCE_DIR}/packaging/macos/install-jpeg-dylib.cmake
+    BUILD_BYPRODUCTS ${LW_JPEG_ENC_DIR}/liblw-mozjpeg.dylib
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+  # jpegli builds on Homebrew's Highway (brew install highway); its libjpeg dylib links libhwy.
+  ExternalProject_Add(jpegli_ext
+    URL ${CMAKE_SOURCE_DIR}/third_party/archives/jpegli-src.tar.xz
+    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/packaging/macos/jpegli-apple-patch.cmake
+    CMAKE_ARGS ${_lw_macargs} -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+               -DJPEGLI_ENABLE_TOOLS=OFF -DJPEGLI_ENABLE_BENCHMARK=OFF -DJPEGLI_ENABLE_DEVTOOLS=OFF
+               -DJPEGLI_ENABLE_DOXYGEN=OFF -DJPEGLI_ENABLE_MANPAGES=OFF -DJPEGLI_ENABLE_JNI=OFF
+               -DJPEGLI_ENABLE_SJPEG=OFF -DJPEGLI_ENABLE_OPENEXR=OFF -DJPEGLI_ENABLE_SKCMS=OFF
+               -DJPEGLI_FORCE_SYSTEM_HWY=ON -DJPEGLI_FORCE_SYSTEM_LCMS2=ON -DJPEGLI_BUNDLE_LIBPNG=NO
+               -DJPEGLI_ENABLE_JPEGLI_LIBJPEG=ON -DJPEGLI_LIBJPEG_LIBRARY_SOVERSION=62 -DJPEGLI_LIBJPEG_LIBRARY_VERSION=62.3.0
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target jpeg -j
+    INSTALL_COMMAND ${CMAKE_COMMAND} -DLW_SRC_DIR=<BINARY_DIR>/lib/jpegli -DLW_DST=${LW_JPEG_ENC_DIR}/liblw-jpegli.dylib
+                    -DLW_ID=@rpath/liblw-jpegli.dylib -P ${CMAKE_SOURCE_DIR}/packaging/macos/install-jpeg-dylib.cmake
+    BUILD_BYPRODUCTS ${LW_JPEG_ENC_DIR}/liblw-jpegli.dylib
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+  add_dependencies(lwcore mozjpeg_ext jpegli_ext)
+  target_compile_definitions(lwcore PUBLIC LW_JPEG_ENCODER_BUILD_DIR="${LW_JPEG_ENC_DIR}")
+  # Inside the .app bundle: Bonbon.app/Contents/Frameworks (JpegIO.cpp looks in ../Frameworks).
+  install(FILES ${LW_JPEG_ENC_DIR}/liblw-mozjpeg.dylib ${LW_JPEG_ENC_DIR}/liblw-jpegli.dylib
+          DESTINATION ${LW_PRODUCT_NAME}.app/Contents/Frameworks)
 elseif(LW_BUILD_JPEG_ENCODERS)
   include(ExternalProject)
   find_program(PATCHELF patchelf REQUIRED)
@@ -235,6 +292,7 @@ add_library(lwui STATIC
   src/ui/FindPanel.cpp src/ui/FindPanel.h
   src/ui/Panels.cpp src/ui/Panels.h
   src/ui/DragReorder.cpp src/ui/DragReorder.h
+  src/ui/PanelDocking.cpp src/ui/PanelDocking.h
   src/ui/Dialogs.cpp src/ui/Dialogs.h
   src/ui/EditStrokeDialog.cpp src/ui/EditStrokeDialog.h
   src/ui/ClipboardImage.cpp src/ui/ClipboardImage.h
@@ -242,25 +300,35 @@ add_library(lwui STATIC
   src/ui/LiquifyDialog.cpp src/ui/LiquifyDialog.h
   src/ui/BatchDialog.cpp src/ui/BatchDialog.h
   src/ui/PreferencesDialog.cpp src/ui/PreferencesDialog.h
+  src/ui/WelcomeDialog.cpp src/ui/WelcomeDialog.h
   src/ui/Shortcuts.cpp src/ui/Shortcuts.h
   src/ui/KeyboardPrefs.cpp src/ui/KeyboardPrefs.h
   src/ui/TabletPrefs.cpp src/ui/TabletPrefs.h
   src/ui/FaviconDialog.cpp src/ui/FaviconDialog.h
   src/ui/MainWindow.cpp src/ui/MainWindow.h
+  src/ui/UpdateCheck.cpp src/ui/UpdateCheck.h
 )
-target_link_libraries(lwui PUBLIC lwcore Qt6::Widgets)
+target_link_libraries(lwui PUBLIC lwcore Qt6::Widgets Qt6::Network)
 # v0.3.4: the eyedropper uses xdg-desktop-portal's PickColor on Wayland when Qt's D-Bus module is there
 find_package(Qt6 QUIET COMPONENTS DBus)
-if(TARGET Qt6::DBus AND NOT WIN32)
+if(TARGET Qt6::DBus AND NOT WIN32 AND NOT APPLE)
   target_link_libraries(lwui PUBLIC Qt6::DBus)
   target_compile_definitions(lwui PUBLIC LW_HAVE_DBUS=1)
 endif()
-add_executable(${LW_EXE_NAME} src/main.cpp)
+if(APPLE)
+  add_executable(${LW_EXE_NAME} MACOSX_BUNDLE src/main.cpp)
+else()
+  add_executable(${LW_EXE_NAME} src/main.cpp)
+endif()
 target_link_libraries(${LW_EXE_NAME} PRIVATE lwui)
 set_target_properties(${LW_EXE_NAME} PROPERTIES OUTPUT_NAME ${LW_EXE_NAME} RUNTIME_OUTPUT_NAME ${LW_EXE_NAME})
 if(WIN32)
   # Windows: GUI subsystem, icon + version resource (packaging/windows/app.rc.in)
   include(packaging/windows/windows.cmake)
+endif()
+if(APPLE)
+  # macOS: Bonbon.app bundle with Info.plist (identifier, version, .bon/.lwd document types, icon).
+  include(packaging/macos/macos.cmake)
 endif()
 # Stable alias so scripts can depend on "libreworks" even for a Bonbon build.
 if(NOT TARGET libreworks)
@@ -589,7 +657,7 @@ configure_file(${CMAKE_SOURCE_DIR}/packaging/templates/app.desktop.in ${LW_DESKT
 configure_file(${CMAKE_SOURCE_DIR}/packaging/templates/lwd.xml.in ${LW_MIME_FILE} @ONLY)
 configure_file(${CMAKE_SOURCE_DIR}/packaging/templates/copyright.in ${CMAKE_BINARY_DIR}/packaging/copyright @ONLY)
 
-install(TARGETS ${LW_EXE_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS ${LW_EXE_NAME} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} BUNDLE DESTINATION .)
 install(FILES ${LW_DESKTOP_FILE} DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(FILES ${LW_MIME_FILE} DESTINATION ${CMAKE_INSTALL_DATADIR}/mime/packages)
 # App icons (hicolor). Libreworks keeps the historic 256-only install; Bonbon installs every size.

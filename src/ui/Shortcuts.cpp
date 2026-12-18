@@ -1,4 +1,5 @@
 #include "Shortcuts.h"
+#include "Theme.h"
 #include "Brand.h"
 #include <QAction>
 #include <QDateTime>
@@ -237,6 +238,86 @@ QKeySequence Manager::firstShortcut(const QString &actionId) const {
     return {};
 }
 
+bool Manager::sharingAllowed(const QString &a, const QString &b) {
+    if (a == b) return true;
+    const bool aTool = a.startsWith(QLatin1String("tool.")), bTool = b.startsWith(QLatin1String("tool."));
+    const bool aLiq = a.startsWith(QLatin1String("liquify.")), bLiq = b.startsWith(QLatin1String("liquify."));
+    // Tools that share a key cycle through each other (Fireworks flyout groups).
+    if (aTool && bTool) return true;
+    // Liquify keys are dialog-local and may reuse tool letters.
+    if ((aTool && bLiq) || (aLiq && bTool) || (aLiq && bLiq)) return true;
+    // F2: rename-when-focused vs Window > Layers toggle (context-specific).
+    if ((a == QLatin1String("panels.rename") && b.startsWith(QLatin1String("window.")))
+        || (b == QLatin1String("panels.rename") && a.startsWith(QLatin1String("window.")))) return true;
+    return false;
+}
+
+QStringList Manager::conflictsOf(const QString &actionId) const {
+    QStringList out;
+    QList<QKeySequence> mine;
+    for (const QKeySequence &k : sequences(actionId))
+        if (!k.isEmpty()) mine << k;
+    if (mine.isEmpty()) return out;
+    QStringList ids;
+    QSet<QString> seen;
+    for (const ActionInfo &a : m_catalog)
+        if (!seen.contains(a.id)) { ids << a.id; seen.insert(a.id); }
+    for (auto it = m_defaults.constBegin(); it != m_defaults.constEnd(); ++it)
+        if (!seen.contains(it.key())) { ids << it.key(); seen.insert(it.key()); }
+    for (const QString &id : ids) {
+        if (!isConfigurableAction(id) || sharingAllowed(actionId, id)) continue;
+        for (const QKeySequence &k : sequences(id))
+            if (!k.isEmpty() && mine.contains(k)) { out << id; break; }
+    }
+    return out;
+}
+
+// One pass over the catalog instead of conflictsOf() per row: every action id that has
+// conflicts maps to the same list conflictsOf() returns (catalog order). Ids without
+// conflicts are absent.
+QHash<QString, QStringList> Manager::conflictMap() const {
+    QHash<QString, QStringList> out;
+    QStringList ids;
+    QSet<QString> seen;
+    for (const ActionInfo &a : m_catalog)
+        if (!seen.contains(a.id)) { ids << a.id; seen.insert(a.id); }
+    for (auto it = m_defaults.constBegin(); it != m_defaults.constEnd(); ++it)
+        if (!seen.contains(it.key())) { ids << it.key(); seen.insert(it.key()); }
+    QVector<QList<QKeySequence>> seqs(ids.size());
+    QHash<QKeySequence, QVector<int>> owners;
+    for (int i = 0; i < ids.size(); ++i) {
+        const bool configurable = isConfigurableAction(ids[i]);
+        for (const QKeySequence &k : sequences(ids[i]))
+            if (!k.isEmpty() && !seqs[i].contains(k)) { seqs[i] << k; if (configurable) owners[k] << i; }
+    }
+    for (int i = 0; i < ids.size(); ++i) {
+        if (seqs[i].isEmpty()) continue;
+        QSet<int> cand;
+        for (const QKeySequence &k : seqs[i])
+            for (int j : owners.value(k))
+                if (j != i) cand.insert(j);
+        if (cand.isEmpty()) continue;
+        QList<int> js(cand.begin(), cand.end());
+        std::sort(js.begin(), js.end());
+        QStringList c;
+        for (int j : js)
+            if (!sharingAllowed(ids[i], ids[j])) c << ids[j];
+        if (!c.isEmpty()) out.insert(ids[i], c);
+    }
+    return out;
+}
+
+QColor conflictColor() {
+    return theme::color("window").lightness() < 128 ? QColor(0xff, 0x6b, 0x6b) : QColor(0xc0, 0x28, 0x28);
+}
+
+QString Manager::allShortcutText(const QString &actionId) const {
+    QStringList parts;
+    for (const QKeySequence &k : sequences(actionId))
+        if (!k.isEmpty()) parts << k.toString(QKeySequence::NativeText);
+    return parts.join(QStringLiteral(", "));
+}
+
 QStringList Manager::toolsSharingSequence(const QKeySequence &seq) const {
     QStringList out;
     if (seq.isEmpty()) return out;
@@ -257,17 +338,78 @@ QString Manager::displayShortcutText(const QString &actionId) const {
 }
 
 QVector<ModifierNote> Manager::modifierNotes() {
+    // Every entry was checked against the canvas / slider code (Canvas.cpp, PopupSlider.cpp).
+    // Fields: when, keys, effect, group, keyAction (optional; live shortcut shown instead of keys).
+    const QString nav = QStringLiteral("Navigation");
+    const QString sel = QStringLiteral("Selecting objects");
+    const QString pix = QStringLiteral("Pixel selections (Marquee, Oval Marquee, Lasso, Polygon Lasso, Magic Wand)");
+    const QString draw = QStringLiteral("Drawing shapes and paths");
+    const QString xf = QStringLiteral("Moving and transforming");
+    const QString paint = QStringLiteral("Painting and retouching");
+    const QString fill = QStringLiteral("Fills, gradients and colours");
+    const QString misc = QStringLiteral("Other");
     return {
-        {QStringLiteral("While dragging a fill handle"), QStringLiteral("Shift"), QStringLiteral("Scale all handles together about the centre")},
-        {QStringLiteral("While dragging a fill handle"), QStringLiteral("Ctrl"), QStringLiteral("Snap angle to 45° (pattern bar turn: 15°)")},
-        {QStringLiteral("While drawing / transforming"), QStringLiteral("Shift"), QStringLiteral("Constrain proportions or angle")},
-        {QStringLiteral("While drawing a shape or selection"), QStringLiteral("Alt"), QStringLiteral("Draw from the centre")},
-        {QStringLiteral("While dragging objects"), QStringLiteral("Ctrl"), QStringLiteral("Temporarily turn off smart snapping")},
-        {QStringLiteral("While dragging a pop-up slider"), QStringLiteral("Shift"), QStringLiteral("Fine control (Preferences speed)")},
-        {QStringLiteral("While dragging or stepping a slider"), QStringLiteral("Ctrl"), QStringLiteral("Snap to Preferences increment")},
-        {QStringLiteral("Marquee / Lasso / Wand"), QStringLiteral("Shift / Alt"), QStringLiteral("Add to / subtract from the pixel selection")},
-        {QStringLiteral("Eyedropper click"), QStringLiteral("Shift"), QStringLiteral("Set stroke colour instead of fill")},
-        {QStringLiteral("Stamp / Healing"), QStringLiteral("Alt"), QStringLiteral("Pick the source point")},
+        {QStringLiteral("Canvas, any tool"), QStringLiteral("Temporary Pan (hold) + drag"), QStringLiteral("Pan the view temporarily"), nav, QStringLiteral("canvas.tempPan")},
+        {QStringLiteral("Canvas, any tool"), QStringLiteral("Ctrl + mouse wheel"), QStringLiteral("Zoom in / out at the pointer"), nav},
+        {QStringLiteral("Canvas, any tool"), QStringLiteral("Mouse wheel"), QStringLiteral("Scroll the view vertically"), nav},
+        {QStringLiteral("Canvas, any tool"), QStringLiteral("Shift + mouse wheel"), QStringLiteral("Scroll the view horizontally"), nav},
+        {QStringLiteral("Zoom tool"), QStringLiteral("Click"), QStringLiteral("Zoom in at the pointer"), nav},
+        {QStringLiteral("Zoom tool"), QStringLiteral("Alt + click"), QStringLiteral("Zoom out at the pointer"), nav},
+        {QStringLiteral("Zoom tool"), QStringLiteral("Drag"), QStringLiteral("Zoom to the dragged rectangle"), nav},
+
+        {QStringLiteral("Pointer / Subselection: click an object"), QStringLiteral("Shift"), QStringLiteral("Add the object to the selection, or remove it if already selected"), sel},
+        {QStringLiteral("Pointer: drag a selection marquee on empty canvas"), QStringLiteral("Shift"), QStringLiteral("Add the enclosed objects to the current selection"), sel},
+        {QStringLiteral("Pointer / Subselection: double-click a group"), QStringLiteral("(none)"), QStringLiteral("Enter the group to edit its members"), sel},
+        {QStringLiteral("Inside an entered group"), QStringLiteral("Cancel key"), QStringLiteral("Leave the group"), sel, QStringLiteral("canvas.cancel")},
+        {QStringLiteral("Pointer / Subselection: double-click text or a symbol instance"), QStringLiteral("(none)"), QStringLiteral("Edit the text, or open the symbol for editing"), sel},
+
+        {QStringLiteral("Drawing a pixel selection"), QStringLiteral("Shift / Alt"), QStringLiteral("Add to / subtract from the pixel selection (Shift + Alt: intersect)"), pix},
+        {QStringLiteral("Marquee / Lasso / Magic Wand: drag inside the pixel selection"), QStringLiteral("(none)"), QStringLiteral("Move the selection outline"), pix},
+        {QStringLiteral("Marquee / Lasso / Magic Wand: drag inside the pixel selection"), QStringLiteral("Ctrl"), QStringLiteral("Move the selected pixels"), pix},
+        {QStringLiteral("Marquee / Lasso / Magic Wand: drag inside the pixel selection"), QStringLiteral("Ctrl + Alt"), QStringLiteral("Move a copy of the selected pixels"), pix},
+        {QStringLiteral("Pointer on a pixel selection: drag"), QStringLiteral("(none)"), QStringLiteral("Move the selected pixels"), pix},
+        {QStringLiteral("Pointer on a pixel selection: drag"), QStringLiteral("Alt"), QStringLiteral("Move a copy of the selected pixels"), pix},
+        {QStringLiteral("While drawing a Marquee / Oval Marquee"), QStringLiteral("Shift"), QStringLiteral("Constrain to a square / circle"), pix},
+        {QStringLiteral("While drawing a Marquee / Oval Marquee"), QStringLiteral("Alt"), QStringLiteral("Draw from the centre"), pix},
+        {QStringLiteral("While drawing a Marquee / Oval Marquee"), QStringLiteral("Temporary Pan (hold) + drag"), QStringLiteral("Reposition the marquee being drawn"), pix, QStringLiteral("canvas.tempPan")},
+        {QStringLiteral("While placing Polygon Lasso points"), QStringLiteral("Shift"), QStringLiteral("Constrain the next segment to 45\u00b0 steps"), pix},
+
+        {QStringLiteral("While drawing a shape or selection"), QStringLiteral("Alt"), QStringLiteral("Draw from the centre"), draw},
+        {QStringLiteral("While drawing a rectangle, ellipse, slice or hotspot"), QStringLiteral("Shift"), QStringLiteral("Constrain to a square / circle"), draw},
+        {QStringLiteral("While drawing a line"), QStringLiteral("Shift"), QStringLiteral("Constrain the angle to 45\u00b0 steps"), draw},
+        {QStringLiteral("While drawing a polygon or star"), QStringLiteral("Shift"), QStringLiteral("Constrain the rotation to 15\u00b0 steps"), draw},
+        {QStringLiteral("Pen: drag to pull out curve handles"), QStringLiteral("Shift"), QStringLiteral("Constrain the handles to 45\u00b0 steps"), draw},
+        {QStringLiteral("Pen / Polygon Lasso in progress"), QStringLiteral("Double-click or Confirm key"), QStringLiteral("Finish the path / selection"), draw, QStringLiteral("canvas.confirm")},
+        {QStringLiteral("Pen / Polygon Lasso in progress"), QStringLiteral("Cancel key"), QStringLiteral("Cancel the path / selection"), draw, QStringLiteral("canvas.cancel")},
+        {QStringLiteral("Polygon Lasso in progress"), QStringLiteral("Remove Last Point key"), QStringLiteral("Remove the last point placed"), draw, QStringLiteral("canvas.removeLastPoint")},
+        {QStringLiteral("Subselection: drag a path node"), QStringLiteral("Alt"), QStringLiteral("Pull out symmetric curve handles from the node"), draw},
+        {QStringLiteral("Subselection: drag a curve handle"), QStringLiteral("Alt"), QStringLiteral("Move only this handle (break the smooth node's mirroring)"), draw},
+        {QStringLiteral("While dragging an Auto Shape handle"), QStringLiteral("Alt"), QStringLiteral("Alternate handle behaviour (depends on the shape)"), draw},
+        {QStringLiteral("Crop or Export Area active"), QStringLiteral("Double-click or Confirm key"), QStringLiteral("Apply the crop / export the area"), draw, QStringLiteral("canvas.confirm")},
+        {QStringLiteral("While drawing an Export Area"), QStringLiteral("Shift"), QStringLiteral("Constrain to a square"), draw},
+
+        {QStringLiteral("While dragging objects"), QStringLiteral("Shift"), QStringLiteral("Constrain the movement to horizontal or vertical"), xf},
+        {QStringLiteral("While dragging objects"), QStringLiteral("Ctrl"), QStringLiteral("Temporarily turn off smart snapping"), xf},
+        {QStringLiteral("While dragging a corner resize handle (Pointer)"), QStringLiteral("Shift"), QStringLiteral("Keep the proportions"), xf},
+        {QStringLiteral("Scale tool: drag a corner handle"), QStringLiteral("Shift"), QStringLiteral("Keep the proportions"), xf},
+        {QStringLiteral("Scale tool: drag a handle"), QStringLiteral("Alt"), QStringLiteral("Scale about the centre"), xf},
+        {QStringLiteral("Scale / Skew / Distort / Perspective: drag outside a corner"), QStringLiteral("Shift"), QStringLiteral("Rotate in 15\u00b0 steps"), xf},
+        {QStringLiteral("Nudge selection"), QStringLiteral("Arrow keys"), QStringLiteral("Move the selection (or the pixel-selection marquee) by 1 px"), xf, QStringLiteral("canvas.nudge*")},
+        {QStringLiteral("Nudge selection"), QStringLiteral("Shift + Arrow keys"), QStringLiteral("Move the selection (or the pixel-selection marquee) by 10 px"), xf, QStringLiteral("canvas.nudge*10")},
+
+        {QStringLiteral("Stamp / Healing"), QStringLiteral("Alt + click"), QStringLiteral("Pick the source point"), paint},
+        {QStringLiteral("Replace Color"), QStringLiteral("Alt + click"), QStringLiteral("Sample the From colour from the image"), paint},
+        {QStringLiteral("Pencil with Left/Right colours"), QStringLiteral("Shift + click"), QStringLiteral("Draw a straight line from the end of the last stroke"), paint},
+        {QStringLiteral("Path Scrubber: drag"), QStringLiteral("Alt"), QStringLiteral("Use the opposite mode (Increase / Decrease)"), paint},
+        {QStringLiteral("Path Scrubber active"), QStringLiteral("Swap Colors key"), QStringLiteral("Switch between Increase and Decrease"), paint, QStringLiteral("colors.swap")},
+
+        {QStringLiteral("While dragging a fill handle"), QStringLiteral("Shift"), QStringLiteral("Scale all handles together about the centre"), fill},
+        {QStringLiteral("While dragging a fill handle"), QStringLiteral("Ctrl"), QStringLiteral("Snap angle to 45\u00b0 (pattern bar turn: 15\u00b0)"), fill},
+        {QStringLiteral("Gradient tool: drag across a shape"), QStringLiteral("Shift"), QStringLiteral("Constrain the gradient direction to 45\u00b0 steps"), fill},
+        {QStringLiteral("Eyedropper click"), QStringLiteral("Shift"), QStringLiteral("Set stroke colour instead of fill"), fill},
+
+        {QStringLiteral("While dragging a pop-up slider"), QStringLiteral("Shift"), QStringLiteral("Fine control (Preferences speed)"), misc},
+        {QStringLiteral("While dragging or stepping a slider"), QStringLiteral("Ctrl"), QStringLiteral("Snap to Preferences increment"), misc},
     };
 }
 
@@ -461,7 +603,7 @@ QString Manager::toHtml() const {
     auto dump = [&](const QString &title, const QString &cat) {
         o << "<h2>" << title << "</h2><table><tr><th>Command</th><th>Shortcut(s)</th></tr>\n";
         for (const ActionInfo &a : m_catalog) {
-            if (a.category != cat) continue;
+            if (a.category != cat || !isConfigurableAction(a.id)) continue;
             const QList<QKeySequence> seqs = sequences(a.id);
             QStringList parts;
             for (const QKeySequence &k : seqs) parts << k.toString(QKeySequence::NativeText);
@@ -484,4 +626,39 @@ QString Manager::toHtml() const {
     return html;
 }
 
+} // namespace shortcuts
+
+#include <QWidget>
+#include <QVariant>
+
+namespace shortcuts {
+
+QString tooltipWithShortcut(const QString &baseTip, const QString &actionId) {
+    const QString key = Manager::get().displayShortcutText(actionId);
+    return key.isEmpty() ? baseTip : baseTip + QStringLiteral(" (") + key + QChar(')');
+}
+
+void bindShortcutTooltip(QWidget *w, const QString &baseTip, const QString &actionId) {
+    if (!w) return;
+    w->setProperty("lwTipBase", baseTip);
+    w->setProperty("lwTipAction", actionId);
+    w->setToolTip(tooltipWithShortcut(baseTip, actionId));
+}
+
+void refreshShortcutTooltips(QWidget *root) {
+    if (!root) return;
+    auto refresh = [](QWidget *w) {
+        const QVariant id = w->property("lwTipAction");
+        if (id.isValid()) w->setToolTip(tooltipWithShortcut(w->property("lwTipBase").toString(), id.toString()));
+    };
+    refresh(root);
+    for (QWidget *w : root->findChildren<QWidget *>()) refresh(w);
+}
+
+} // namespace shortcuts
+
+namespace shortcuts {
+bool isConfigurableAction(const QString &actionId) {
+    return actionId.contains(QLatin1Char('.'));
+}
 } // namespace shortcuts
