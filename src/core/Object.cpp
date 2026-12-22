@@ -1,4 +1,5 @@
 #include "Object.h"
+#include "TextRuns.h"
 #include <QImage>
 #include <QRgba64>
 #include "CorePrefs.h"
@@ -1078,6 +1079,9 @@ QPainterPath VObject::textPath() const {
         }
         return tp;
     }
+    if ((hasTextRuns() || textFixedWidth) && textOrientation == 0) {
+        return textlayout::build(*this).toPainterPath(*this);
+    }
     for (const auto &l : textLines()) tp.addText(l.baseline, f, l.text);
     return tp;
 }
@@ -1089,6 +1093,16 @@ double VObject::lineAdvance() const {
 
 void VObject::fitTextBox() {
     // same metrics as textLines(): kerning/stretch live in the font, leading in lineAdvance()
+    if (textOrientation == 0 && (hasTextRuns() || textFixedWidth)) {
+        const textlayout::Layout lay = textlayout::build(*this, !textFixedWidth);
+        if (textFixedWidth) {
+            rect.setHeight(qMax(1.0, double(qCeil(lay.totalHeight))));
+        } else {
+            const double minW = text.isEmpty() ? 12.0 : double(qCeil(lay.maxLineWidth) + 2);
+            rect.setSize(QSizeF(qMax(1.0, minW), qMax(1.0, double(qCeil(lay.totalHeight)))));
+        }
+        return;
+    }
     QFontMetricsF fm(font());
     const QStringList paras = (text.isEmpty() ? QStringLiteral(" ") : text).split('\n');
     if (textOrientation == 1) {

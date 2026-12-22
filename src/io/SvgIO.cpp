@@ -1,3 +1,4 @@
+#include "core/TextRuns.h"
 #include "Brand.h"
 // SVG import into vector objects and SVG export of the document.
 //
@@ -590,7 +591,7 @@ public:
             if (o.type == ObjType::Text && !uniform) return;
             o.rect = o.xform.mapRect(o.rect);
             o.strokeWidth *= sc;
-            if (o.type == ObjType::Text) o.fontSize *= o.xform.m11();
+            if (o.type == ObjType::Text) textruns::scaleFontSizes(o, o.xform.m11());
             o.xform = QTransform();
         }
     }
@@ -1023,7 +1024,7 @@ bool exportsAsVector(const VObject &o) {
     if (o.fillOn && o.type != ObjType::Line && o.fillKind == FillKind::Pattern && fills::patternImage(o).isNull()) return false;
     if (o.feather > 0 || (!o.texture.isEmpty() && o.textureAmount > 0)) return false;
     if (!plainStroke(o)) return false;
-    if (o.type == ObjType::Text && (o.textOnPath || std::abs(o.kerning) > 1e-6 || std::abs(o.hScale - 100) > 1e-6 || std::abs(o.baselineShift) > 1e-6)) return false;
+    if (o.type == ObjType::Text && (o.textOnPath || o.hasTextRuns() || std::abs(o.kerning) > 1e-6 || std::abs(o.hScale - 100) > 1e-6 || std::abs(o.baselineShift) > 1e-6)) return false;
     return true;
 }
 QString blendCss(BlendMode m) {
@@ -1084,10 +1085,11 @@ public:
     int gradN = 0;
     bool pure = true;
     QRect canvas;
-    Exporter(QXmlStreamWriter &wr, QRect c) : w(wr), canvas(c) {}
+    QString idPrefix;   // prepended to generated defs ids (unique per inline <svg>)
+    Exporter(QXmlStreamWriter &wr, QRect c, const QString &prefix = {}) : w(wr), canvas(c), idPrefix(prefix) {}
 
     QString gradient(const VObject &o) {
-        const QString id = QStringLiteral("lwg%1").arg(++gradN);
+        const QString id = idPrefix + QStringLiteral("lwg%1").arg(++gradN);
         const VObject base = o.untransformed();
         const QPointF P0 = fills::handleToDoc(base, o.gradP0), P1 = fills::handleToDoc(base, o.gradP1), P2 = fills::handleToDoc(base, o.gradP2);
         QPointF u = P1 - P0, v = P2 - P0;
@@ -1120,7 +1122,7 @@ public:
     }
     // a Pattern fill: the tile as a userSpaceOnUse <pattern>; the pattern handles are its patternTransform
     QString pattern(const VObject &o) {
-        const QString id = QStringLiteral("lwp%1").arg(++gradN);
+        const QString id = idPrefix + QStringLiteral("lwp%1").arg(++gradN);
         const QImage tile = fills::patternImage(o).convertToFormat(QImage::Format_ARGB32);
         const QTransform t = fills::patternBrushTransform(o.untransformed());
         w.writeStartElement(QStringLiteral("defs"));
@@ -1201,7 +1203,7 @@ public:
         commonAttrs(o);
         if (o.maskActive()) {
             const VObject &m = o.maskObj[0];
-            const QString id = QStringLiteral("lwm%1").arg(++maskN);
+            const QString id = idPrefix + QStringLiteral("lwm%1").arg(++maskN);
             if (o.maskMode == VObject::MaskOutline && m.isVector() && m.type != ObjType::Line) {
                 QPainterPath path = m.type == ObjType::Text ? (m.hasXform() ? m.xform.map(m.untransformed().textPath()) : m.textPath()) : m.shapePath();
                 w.writeAttribute(QStringLiteral("clip-path"), QStringLiteral("url(#%1)").arg(id));
@@ -1556,6 +1558,93 @@ QByteArray stateToSvg(const DocState &st, int frame, bool *pureVector, QStringLi
     if (pureVector) *pureVector = ex.pure;
     if (notes && !ex.pure) *notes << QStringLiteral("bitmaps and objects with live effects, textures or brush strokes are embedded as PNG images");
     return out;
+}
+
+QByteArray stateToSvgRect(const DocState &st, int frame, const QRect &clipRect, bool *pureVector, QStringList *notes) {
+    const QRect cr = clipRect.intersected(QRect(0, 0, st.width, st.height));
+    if (cr.isEmpty()) return stateToSvg(st, frame, pureVector, notes);
+    QByteArray out;
+    QXmlStreamWriter w(&out);
+    w.setAutoFormatting(true);
+    w.setAutoFormattingIndent(1);
+    w.writeStartDocument();
+    w.writeStartElement(QStringLiteral("svg"));
+    w.writeDefaultNamespace(QStringLiteral("http://www.w3.org/2000/svg"));
+    w.writeNamespace(QStringLiteral("http://www.inkscape.org/namespaces/inkscape"), QStringLiteral("inkscape"));
+    w.writeNamespace(kLwNs, QStringLiteral("lw"));
+    w.writeAttribute(QStringLiteral("version"), QStringLiteral("1.1"));
+    w.writeAttribute(QStringLiteral("width"), QString::number(cr.width()));
+    w.writeAttribute(QStringLiteral("height"), QString::number(cr.height()));
+    w.writeAttribute(QStringLiteral("viewBox"), QStringLiteral("%1 %2 %3 %4").arg(cr.x()).arg(cr.y()).arg(cr.width()).arg(cr.height()));
+    w.writeComment(QStringLiteral(" Created with %1 %2 ").arg(QStringLiteral(LW_PRODUCT_NAME), QStringLiteral(LW_VERSION)));
+    w.writeStartElement(QStringLiteral("defs"));
+    w.writeStartElement(QStringLiteral("clipPath"));
+    w.writeAttribute(QStringLiteral("id"), QStringLiteral("lwSliceClip"));
+    w.writeEmptyElement(QStringLiteral("rect"));
+    w.writeAttribute(QStringLiteral("x"), QString::number(cr.x()));
+    w.writeAttribute(QStringLiteral("y"), QString::number(cr.y()));
+    w.writeAttribute(QStringLiteral("width"), QString::number(cr.width()));
+    w.writeAttribute(QStringLiteral("height"), QString::number(cr.height()));
+    w.writeEndElement();
+    w.writeEndElement();
+    w.writeStartElement(QStringLiteral("g"));
+    w.writeAttribute(QStringLiteral("clip-path"), QStringLiteral("url(#lwSliceClip)"));
+    SymbolScope scope(&st.symbols);
+    Exporter ex(w, cr);
+    if (st.canvasColor.alpha() > 0) {
+        w.writeEmptyElement(QStringLiteral("rect"));
+        w.writeAttribute(QStringLiteral("id"), QStringLiteral("canvas"));
+        w.writeAttribute(QStringLiteral("x"), QString::number(cr.x()));
+        w.writeAttribute(QStringLiteral("y"), QString::number(cr.y()));
+        w.writeAttribute(QStringLiteral("width"), QString::number(cr.width()));
+        w.writeAttribute(QStringLiteral("height"), QString::number(cr.height()));
+        w.writeAttribute(QStringLiteral("fill"), colorStr(st.canvasColor));
+        if (st.canvasColor.alpha() < 255) w.writeAttribute(QStringLiteral("fill-opacity"), num(st.canvasColor.alphaF()));
+    }
+    if (frame >= 0 && frame < st.frames.size()) {
+        const Frame &f = st.frames[frame];
+        const QRectF crf(cr);
+        for (int li = 0; li < st.layers.size() && li < f.layers.size(); ++li) {
+            const LayerInfo &L = st.layers[li];
+            if (L.web || !L.visible) continue;
+            w.writeStartElement(QStringLiteral("g"));
+            w.writeAttribute(QStringLiteral("inkscape:groupmode"), QStringLiteral("layer"));
+            w.writeAttribute(QStringLiteral("inkscape:label"), L.name);
+            for (const VObject &o : f.layers[li]) {
+                if (!o.visible || o.opacity <= 0 || o.isWeb()) continue;
+                if (!o.visualBounds().intersects(crf)) continue;
+                ex.object(o);
+            }
+            w.writeEndElement();
+        }
+    }
+    w.writeEndElement(); // clip group
+    w.writeEndElement(); // svg
+    w.writeEndDocument();
+    if (pureVector) *pureVector = ex.pure;
+    if (notes && !ex.pure) *notes << QStringLiteral("bitmaps and objects with live effects, textures or brush strokes are embedded as PNG images");
+    return out;
+}
+
+QString objectToSvg(const VObject &o, const QVector<Symbol> &symbols, QRectF *boundsOut, const QString &idPrefix) {
+    SymbolScope scope(&symbols);
+    QRectF vb = o.visualBounds().adjusted(-1, -1, 1, 1);
+    if (vb.width() < 1) vb.setWidth(1);
+    if (vb.height() < 1) vb.setHeight(1);
+    if (boundsOut) *boundsOut = vb;
+    QByteArray out;
+    QXmlStreamWriter w(&out);
+    w.setAutoFormatting(false);
+    w.writeStartElement(QStringLiteral("svg"));
+    w.writeDefaultNamespace(QStringLiteral("http://www.w3.org/2000/svg"));
+    w.writeAttribute(QStringLiteral("width"), num(vb.width()));
+    w.writeAttribute(QStringLiteral("height"), num(vb.height()));
+    w.writeAttribute(QStringLiteral("viewBox"), QStringLiteral("%1 %2 %3 %4").arg(num(vb.x()), num(vb.y()), num(vb.width()), num(vb.height())));
+    w.writeAttribute(QStringLiteral("overflow"), QStringLiteral("visible"));
+    Exporter ex(w, vb.toAlignedRect(), idPrefix);
+    ex.object(o);
+    w.writeEndElement();
+    return QString::fromUtf8(out);
 }
 } // namespace docio
 

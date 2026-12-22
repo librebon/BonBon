@@ -355,13 +355,13 @@ private slots:
         appState().paraSpaceBefore = 3;
         appState().paraSpaceAfter = 4;
         appState().setTool(Tool::Text);
-        autoAnswer(QStringLiteral("From tool"));
         const QPointF vp = c->toView(QPointF(40, 40));
         QMouseEvent ev(QEvent::MouseButtonPress, vp, c->mapToGlobal(vp.toPoint()), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(c, &ev);
         QMouseEvent ev2(QEvent::MouseButtonRelease, vp, c->mapToGlobal(vp.toPoint()), Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        autoAnswer(QStringLiteral("From tool"));   // vertical text is edited in the Edit Text dialog
         QApplication::sendEvent(c, &ev2);
-        QTest::qWait(200);
+        QVERIFY(!c->isTextEditing());              // no horizontal inline editor for vertical text
         QVERIFY(d->s.frames[0].layers[0].size() >= 1);
         const VObject &got = d->s.frames[0].layers[0].last();
         QCOMPARE(got.type, ObjType::Text);

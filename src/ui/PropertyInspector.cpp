@@ -1,6 +1,8 @@
 #include "core/Render.h"
 #include <QMap>
 #include "PropertyInspector.h"
+#include "Canvas.h"
+#include "core/TextRuns.h"
 #include "Shortcuts.h"
 #include "DragReorder.h"
 #include "EditStrokeDialog.h"
@@ -28,7 +30,6 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QListView>
-#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
@@ -512,8 +513,18 @@ QWidget *PropertyInspector::buildObjectPage() {
         });
 
         connect(m_fill, &ColorButton::colorPicked, this, [this](const QColor &c) {
+            if (isEditingTextObject()) {
+                TextStylePatch patch; patch.setColor = true; patch.color = c;
+                m_canvas->applyTextEditStyle(QStringLiteral("Text Color"), patch);
+                m_canvas->setFocus();
+                return;
+            }
             applyToSelection(QStringLiteral("Fill Color"), [c](VObject &o) {
-                if (o.type == ObjType::Text) { o.fill = c; o.fillOn = true; return true; }
+                if (o.type == ObjType::Text) {
+                    TextStylePatch patch; patch.setColor = true; patch.color = c;
+                    textruns::applyWholeObjectProperty(o, patch);
+                    return true;
+                }
                 if (o.type == ObjType::Bitmap || o.type == ObjType::Line) return false;
                 o.fill = c; o.fillOn = true; return true;
             });
@@ -545,22 +556,63 @@ QWidget *PropertyInspector::buildObjectPage() {
             });
         });
         auto textProp = [this](const QString &label, std::function<void(VObject &)> f) {
+            if (m_updating) return;
+            if (isEditingTextObject()) {
+                m_canvas->applyTextEditParagraph(label, f);
+                return;
+            }
             applyToSelection(label, [f](VObject &o) { if (o.type != ObjType::Text) return false; f(o); o.fitTextBox(); return true; });
         };
-        connect(m_font, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, textProp](int) {
+        auto textCharProp = [this](const QString &label, const TextStylePatch &patch, bool returnFocus) {
+            if (m_updating) return;
+            if (isEditingTextObject()) {
+                m_canvas->applyTextEditStyle(label, patch);
+                if (returnFocus) m_canvas->setFocus();
+                return;
+            }
+            applyToSelection(label, [patch](VObject &o) {
+                if (o.type != ObjType::Text) return false;
+                textruns::applyWholeObjectProperty(o, patch);
+                o.fitTextBox();
+                return true;
+            });
+        };
+        connect(m_font, qOverload<int>(&QComboBox::currentIndexChanged), this, [this, textCharProp](int) {
             if (m_updating) return;
             const QString fam = m_font->currentFamily();
             if (fam.isEmpty()) return;
-            textProp(QStringLiteral("Font"), [fam](VObject &o) { o.fontFamily = fam; });
+            TextStylePatch patch; patch.setFontFamily = true; patch.fontFamily = fam;
+            textCharProp(QStringLiteral("Font"), patch, true);
         });
-        connect(m_fontSize, &QDoubleSpinBox::valueChanged, this, [textProp](double s) { textProp(QStringLiteral("Font Size"), [s](VObject &o) { o.fontSize = s; }); });
-        connect(m_bold, &QToolButton::toggled, this, [textProp](bool b) { textProp(QStringLiteral("Bold"), [b](VObject &o) { o.bold = b; }); });
-        connect(m_italic, &QToolButton::toggled, this, [textProp](bool b) { textProp(QStringLiteral("Italic"), [b](VObject &o) { o.italic = b; }); });
-        connect(m_underline, &QToolButton::toggled, this, [textProp](bool b) { textProp(QStringLiteral("Underline"), [b](VObject &o) { o.underline = b; }); });
-        connect(m_kerning, &QDoubleSpinBox::valueChanged, this, [textProp](double x) { textProp(QStringLiteral("Kerning"), [x](VObject &o) { o.kerning = x; }); });
+        connect(m_fontSize, &QDoubleSpinBox::valueChanged, this, [textCharProp](double sz) {
+            TextStylePatch patch; patch.setFontSize = true; patch.fontSize = sz;
+            textCharProp(QStringLiteral("Font Size"), patch, false);
+        });
+        connect(m_bold, &QToolButton::toggled, this, [textCharProp](bool b) {
+            TextStylePatch patch; patch.setBold = true; patch.bold = b;
+            textCharProp(QStringLiteral("Bold"), patch, true);
+        });
+        connect(m_italic, &QToolButton::toggled, this, [textCharProp](bool b) {
+            TextStylePatch patch; patch.setItalic = true; patch.italic = b;
+            textCharProp(QStringLiteral("Italic"), patch, true);
+        });
+        connect(m_underline, &QToolButton::toggled, this, [textCharProp](bool b) {
+            TextStylePatch patch; patch.setUnderline = true; patch.underline = b;
+            textCharProp(QStringLiteral("Underline"), patch, true);
+        });
+        connect(m_kerning, &QDoubleSpinBox::valueChanged, this, [textCharProp](double x) {
+            TextStylePatch patch; patch.setKerning = true; patch.kerning = x;
+            textCharProp(QStringLiteral("Kerning"), patch, false);
+        });
         connect(m_leading, &QDoubleSpinBox::valueChanged, this, [textProp](double x) { textProp(QStringLiteral("Leading"), [x](VObject &o) { o.leading = x; }); });
-        connect(m_hScale, &QDoubleSpinBox::valueChanged, this, [textProp](double x) { textProp(QStringLiteral("Horizontal Scale"), [x](VObject &o) { o.hScale = x; }); });
-        connect(m_baseline, &QDoubleSpinBox::valueChanged, this, [textProp](double x) { textProp(QStringLiteral("Baseline Shift"), [x](VObject &o) { o.baselineShift = x; }); });
+        connect(m_hScale, &QDoubleSpinBox::valueChanged, this, [textCharProp](double x) {
+            TextStylePatch patch; patch.setHScale = true; patch.hScale = x;
+            textCharProp(QStringLiteral("Horizontal Scale"), patch, false);
+        });
+        connect(m_baseline, &QDoubleSpinBox::valueChanged, this, [textCharProp](double x) {
+            TextStylePatch patch; patch.setBaselineShift = true; patch.baselineShift = x;
+            textCharProp(QStringLiteral("Baseline Shift"), patch, false);
+        });
         int ai = 0;
         for (QToolButton *b : {m_alignL, m_alignC, m_alignR, m_alignJ}) {
             connect(b, &QToolButton::clicked, this, [textProp, ai] { textProp(QStringLiteral("Text Align"), [ai](VObject &o) { o.textAlign = ai; }); });
@@ -1058,8 +1110,8 @@ QWidget *PropertyInspector::buildWebBox() {
         m_sliceCustom->setObjectName(QStringLiteral("SliceCustomOpt"));
         m_sliceFormat = new QComboBox;
         m_sliceFormat->setObjectName(QStringLiteral("SliceFormat"));
-        for (Fmt f : {Fmt::PNG, Fmt::JPEG, Fmt::GIF, Fmt::WEBP, Fmt::AVIF, Fmt::JXL})
-            if (ImageIO::available(f)) m_sliceFormat->addItem(ImageIO::formatName(f), int(f));
+        for (Fmt f : {Fmt::PNG, Fmt::JPEG, Fmt::GIF, Fmt::WEBP, Fmt::AVIF, Fmt::JXL, Fmt::SVG})
+            if (f == Fmt::SVG || ImageIO::available(f)) m_sliceFormat->addItem(ImageIO::formatName(f), int(f));
         m_sliceQuality = sspin(0, 100, QString(), 0, 100, 80);
         m_sliceQuality->setPrefix(QStringLiteral("Quality "));
         m_sliceQuality->setKeyboardTracking(false);
@@ -2180,6 +2232,25 @@ void PropertyInspector::buildToolOptions(Tool t) {
     m_toolOpts->show();
 }
 
+bool PropertyInspector::isEditingTextObject(const VObject *o) const {
+    if (!m_canvas || !m_canvas->isTextEditing() || !m_doc) return false;
+    const quint64 id = m_canvas->textEditObjectId();
+    if (!id) return false;
+    return !o || o->id == id;
+}
+
+Canvas *PropertyInspector::canvas() const { return m_canvas; }
+
+void PropertyInspector::setCanvas(Canvas *canvas) {
+    if (m_canvas == canvas) return;
+    if (m_canvas) disconnect(m_canvas, nullptr, this, nullptr);
+    m_canvas = canvas;
+    if (m_canvas) {
+        connect(m_canvas, &Canvas::textEditStateChanged, this, &PropertyInspector::scheduleRefresh);
+    }
+    refresh();
+}
+
 void PropertyInspector::setDocument(Document *doc) {
     if (m_doc) disconnect(m_doc, nullptr, this, nullptr);
     m_doc = doc;
@@ -2713,7 +2784,7 @@ void PropertyInspector::refreshObject() {
         m_sliceFormat->setCurrentIndex(qMax(0, m_sliceFormat->findData(int(eo.format))));
         m_sliceQuality->setValue(eo.quality);
         m_sliceFormat->setEnabled(o.sliceCustomOpt);
-        m_sliceQuality->setEnabled(o.sliceCustomOpt);
+        m_sliceQuality->setEnabled(o.sliceCustomOpt && eo.format != Fmt::SVG && ImageIO::hasQuality(eo.format));
         m_updating = false;
         return;
     }
@@ -2820,18 +2891,57 @@ void PropertyInspector::refreshObject() {
                                     : QStringLiteral("Fill category"));
     }
     m_textAA->setCurrentIndex(int(o.textAA));
-    // contentHeight() builds a scratch document (text defaults to "Sans Serif")
-    // and must not insert those families into the live combo or overwrite sticky.
-    if (!m_measuring)
-        m_font->setCurrentFamily(o.fontFamily);
-    m_fontSize->setValue(o.fontSize);
-    m_bold->setChecked(o.bold);
-    m_italic->setChecked(o.italic);
-    m_underline->setChecked(o.underline);
-    m_kerning->setValue(o.kerning);
-    m_leading->setValue(o.leading);
-    m_hScale->setValue(o.hScale);
-    m_baseline->setValue(o.baselineShift);
+    auto syncMixedSpin = [](QDoubleSpinBox *sp, double val, bool mixed) {
+        sp->setValue(val);
+        sp->setProperty("lwMixed", mixed);
+        if (QLineEdit *le = sp->findChild<QLineEdit *>()) {
+            if (mixed) {
+                le->setText(QStringLiteral("\u2014"));
+            } else if (le->text() == QStringLiteral("\u2014")) {
+                le->setText(sp->prefix() + sp->textFromValue(sp->value()) + sp->suffix());
+            }
+        }
+    };
+    if (o.type == ObjType::Text && isEditingTextObject(&o)) {
+        const TextStyleSummary ts = m_canvas->textEditStyleSummary();
+        m_fill->setColor(ts.style.color);
+        m_fill->setMixed(ts.mixedColor);
+        m_fill->setNone(!o.fillOn);
+        if (!m_measuring) {
+            if (ts.mixedFontFamily) m_font->setCurrentIndex(-1);
+            else m_font->setCurrentFamily(ts.style.fontFamily);
+        }
+        m_font->setProperty("lwMixed", ts.mixedFontFamily);
+        syncMixedSpin(m_fontSize, ts.style.fontSize, ts.mixedFontSize);
+        m_bold->setChecked(!ts.mixedBold && ts.style.bold);
+        m_bold->setProperty("lwMixed", ts.mixedBold);
+        m_italic->setChecked(!ts.mixedItalic && ts.style.italic);
+        m_italic->setProperty("lwMixed", ts.mixedItalic);
+        m_underline->setChecked(!ts.mixedUnderline && ts.style.underline);
+        m_underline->setProperty("lwMixed", ts.mixedUnderline);
+        syncMixedSpin(m_kerning, ts.style.kerning, ts.mixedKerning);
+        m_leading->setValue(o.leading);
+        syncMixedSpin(m_hScale, ts.style.hScale, ts.mixedHScale);
+        syncMixedSpin(m_baseline, ts.style.baselineShift, ts.mixedBaselineShift);
+    } else {
+        m_fill->setMixed(false);
+        // contentHeight() builds a scratch document (text defaults to "Sans Serif")
+        // and must not insert those families into the live combo or overwrite sticky.
+        if (!m_measuring)
+            m_font->setCurrentFamily(o.fontFamily);
+        m_font->setProperty("lwMixed", false);
+        syncMixedSpin(m_fontSize, o.fontSize, false);
+        m_bold->setChecked(o.bold);
+        m_bold->setProperty("lwMixed", false);
+        m_italic->setChecked(o.italic);
+        m_italic->setProperty("lwMixed", false);
+        m_underline->setChecked(o.underline);
+        m_underline->setProperty("lwMixed", false);
+        syncMixedSpin(m_kerning, o.kerning, false);
+        m_leading->setValue(o.leading);
+        syncMixedSpin(m_hScale, o.hScale, false);
+        syncMixedSpin(m_baseline, o.baselineShift, false);
+    }
     m_alignL->setChecked(o.textAlign == 0); m_alignC->setChecked(o.textAlign == 1); m_alignR->setChecked(o.textAlign == 2); m_alignJ->setChecked(o.textAlign == 3);
     m_textOrient->setCurrentIndex(qBound(0, o.textOrientation, 1));
     m_textDir->setCurrentIndex(qBound(0, o.textDirection, 1));

@@ -35,6 +35,7 @@ public:
     bool openFile(const QString &path);
     DocumentView *currentView() const;
     Document *currentDoc() const;
+    void finishActiveTextEdit(Document *doc = nullptr);
     // Modify > Transform > Numeric Transform: mode 0 Scale (a, b in %), 1 Resize (a, b = new
     // width / height in px), 2 Rotate (a = degrees clockwise), 3 Skew (a, b = horizontal /
     // vertical skew angles in degrees). About the centre of the selection; one undo step.
@@ -182,6 +183,11 @@ public:
     void selectInverse();
     void updateOptimizeTitle();
     void fileExportFavicons();                                     // File > Export > Favicon / App Icons...
+    bool fileExportCanvasHtml(const QString &path = QString());     // File > Export HTML/CSS (Single File)...
+    bool fileExportCssVariables(const QString &path = QString());   // File > Export CSS Variables...
+    bool editCopyAsCss();                                           // Edit > Copy as CSS
+    bool fileExportSpriteSheet(const QString &cssPath = QString()); // File > Export CSS Sprite Sheet...
+    bool fileExportSocialShare();                                   // File > Export Social Share Image...
 private:
     void showNotes(const QString &title, const QString &intro, const QStringList &notes);
     QPointer<Document> m_sliderMergeDoc;   // a pop-up slider drag folds its updates into one undo step

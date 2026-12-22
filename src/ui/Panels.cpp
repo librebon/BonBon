@@ -56,7 +56,6 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QEvent>
-#include <QResizeEvent>
 #include <algorithm>
 
 namespace {

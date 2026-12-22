@@ -31,11 +31,17 @@
   </description>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.42/data/screenshots/01-main.png</image>
+      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.43/data/screenshots/01-main.png</image>
       <caption>Editing a bitmap document</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.43" date="2026-12-21">
+      <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.43</url>
+      <description>
+        <p>Text can now be edited directly on the canvas in the Fireworks style, and selected characters can have their own font, size, colour and style, so one text object can mix formatting. New web export options add Copy as CSS, CSS Variables export and a single-file HTML/CSS export of the canvas. HTML slice export gains CSS Grid layout, lazy-loading, SVG slices, @2x/@3x images with an AVIF fallback, and responsive breakpoints. Slices can also be exported as a CSS sprite sheet, and social share image presets can be exported together with a meta tag snippet. Fixes correct inline SVG gradient IDs in single-file HTML, rollover and button states when images use srcset or picture, word wrapping of plain fixed-width text, rich-text formatting after editing in the Edit Text dialog, and the transform written by Copy as CSS.</p>
+      </description>
+    </release>
     <release version="0.3.42" date="2026-12-18">
       <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.42</url>
       <description>

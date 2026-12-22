@@ -2,11 +2,16 @@
 #include "ImageIO.h"
 #include "Codecs.h"
 #include <QColor>
+#include <QRect>
+#include <QRectF>
+#include <QVector>
 #include <QStringList>
 #include <functional>
 
 class Document;
 struct DocState;
+struct VObject;
+struct Symbol;
 
 // Document-level import / export: layered files (PSD / ORA / XCF), SVG / SVGZ (vector objects),
 // PDF export, the editable PNG (Libreworks "lwDC" chunk) and the favicon / app-icon bundle.
@@ -29,6 +34,13 @@ codec::LayeredImage layersFromState(const DocState &st, int frame);
 bool svgToState(const QByteArray &svg, DocState &st, const std::function<quint64()> &newId, const QString &baseDir,
                 QStringList *notes, QString *err);
 QByteArray stateToSvg(const DocState &st, int frame, bool *pureVector = nullptr, QStringList *notes = nullptr);
+// Export a sub-rectangle of the canvas (e.g. a slice) as an SVG with viewBox and clipPath.
+QByteArray stateToSvgRect(const DocState &st, int frame, const QRect &clipRect, bool *pureVector = nullptr, QStringList *notes = nullptr);
+// Export a single vector object as an inline <svg> fragment (no XML prolog), returning its viewBox bounds.
+// idPrefix (optional) is prepended to gradient / pattern / mask ids so several inline <svg>
+// fragments can share one HTML document without id collisions.
+QString objectToSvg(const VObject &o, const QVector<Symbol> &symbols, QRectF *boundsOut = nullptr,
+                    const QString &idPrefix = {});
 bool isVectorDocument(const DocState &st, int frame);   // every visible object exports as SVG vectors
 bool isGzip(const QByteArray &d);
 QByteArray gzip(const QByteArray &d);

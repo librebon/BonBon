@@ -3,7 +3,6 @@
 #include "AppState.h"
 #include "core/Tablet.h"
 #include "core/AutoShape.h"
-#include "core/AutoShape.h"
 #include "Theme.h"
 #include "PopupSlider.h"
 #include "core/CorePrefs.h"

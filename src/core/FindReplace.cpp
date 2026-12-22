@@ -1,5 +1,6 @@
 #include "core/FindReplace.h"
 #include "core/Document.h"
+#include "core/TextRuns.h"
 #include <QRegularExpression>
 #include <functional>
 
@@ -63,6 +64,11 @@ template <typename O, typename F> void eachColor(O &o, const Query &q, bool visi
     if (o.type != ObjType::Bitmap) {
         if (q.fills && (!visibleOnly || o.fillOn)) {
             if (!visibleOnly || o.fillKind == FillKind::Solid || o.gradient.isEmpty()) fn(o.fill, QStringLiteral("Fill"));
+            if (o.type == ObjType::Text) {
+                for (auto &r : o.textRuns) {
+                    if (r.color.isValid()) fn(r.color, QStringLiteral("Fill"));
+                }
+            }
         }
         if (q.strokes && (!visibleOnly || o.strokeOn)) fn(o.stroke, QStringLiteral("Stroke"));
         if (q.gradients && (!visibleOnly || (o.fillOn && o.fillKind != FillKind::Solid && o.fillKind != FillKind::WebDither && o.fillKind != FillKind::Pattern)))
@@ -144,11 +150,76 @@ QString shortText(const QString &t) {
     if (s.size() > 40) s = s.left(39) + QChar(0x2026);
     return s;
 }
+bool styleFontMatches(const QString &family, double size, const Query &q) {
+    if (!q.fontFrom.isEmpty() && family.compare(q.fontFrom, Qt::CaseInsensitive) != 0) return false;
+    if (q.sizeFrom > 0 && std::abs(size - q.sizeFrom) > 0.01) return false;
+    return true;
+}
 bool fontMatches(const VObject &o, const Query &q) {
     if (o.type != ObjType::Text) return false;
-    if (!q.fontFrom.isEmpty() && o.fontFamily.compare(q.fontFrom, Qt::CaseInsensitive) != 0) return false;
-    if (q.sizeFrom > 0 && std::abs(o.fontSize - q.sizeFrom) > 0.01) return false;
-    return true;
+    if (styleFontMatches(o.fontFamily, o.fontSize, q)) return true;
+    for (const TextRun &r : o.textRuns) {
+        const QString fam = r.fontFamily.isEmpty() ? o.fontFamily : r.fontFamily;
+        const double sz = r.fontSize > 0 ? r.fontSize : o.fontSize;
+        if (styleFontMatches(fam, sz, q)) return true;
+    }
+    return false;
+}
+int replaceObjectText(VObject &o, const Query &q) {
+    if (q.find.isEmpty() || o.text.isEmpty()) return 0;
+    struct MatchSpan { int start; int len; QString rep; };
+    QVector<MatchSpan> spans;
+    if (simpleText(q)) {
+        const Qt::CaseSensitivity cs = q.caseSensitive ? Qt::CaseSensitive : Qt::CaseInsensitive;
+        int pos = 0;
+        const int flen = q.find.size();
+        while ((pos = o.text.indexOf(q.find, pos, cs)) >= 0) {
+            spans.append({pos, flen, q.replace});
+            pos += flen;
+        }
+    } else {
+        const QRegularExpression rx = textRx(q);
+        if (!rx.isValid()) return 0;
+        for (auto it = rx.globalMatch(o.text); it.hasNext();) {
+            const auto m = it.next();
+            if (m.capturedLength() <= 0) continue;
+            QString rep = q.replace;
+            if (q.regex) {
+                QString expanded;
+                expanded.reserve(rep.size());
+                for (int i = 0; i < rep.size(); ++i) {
+                    if (rep[i] == QLatin1Char('\\') && i + 1 < rep.size()) {
+                        const QChar nx = rep[i + 1];
+                        if (nx >= QLatin1Char('0') && nx <= QLatin1Char('9')) {
+                            expanded += m.captured(nx.unicode() - '0');
+                            ++i;
+                            continue;
+                        }
+                        if (nx == QLatin1Char('\\')) {
+                            expanded += QLatin1Char('\\');
+                            ++i;
+                            continue;
+                        }
+                    }
+                    expanded += rep[i];
+                }
+                rep = expanded;
+            }
+            spans.append({int(m.capturedStart()), int(m.capturedLength()), rep});
+        }
+    }
+    if (spans.isEmpty()) return 0;
+    const QString before = o.text;
+    for (int i = spans.size() - 1; i >= 0; --i) {
+        const MatchSpan &sp = spans[i];
+        const TextCharStyle st = textruns::styleAt(o, sp.start);
+        textruns::eraseRange(o, sp.start, sp.len);
+        if (!sp.rep.isEmpty()) textruns::insertText(o, sp.start, sp.rep, &st);
+    }
+    if (o.text == before) return 0;
+    textruns::normalize(o);
+    o.fitTextBox();
+    return spans.size();
 }
 }
 
@@ -182,13 +253,34 @@ QString matchIn(const VObject &o, const Query &q) {
 
 static int replaceInImpl(VObject &o, const Query &q, bool visibleOnly) {
     switch (q.what) {
-    case What::Text: return o.type == ObjType::Text ? replaceString(o.text, q) : 0;
+    case What::Text: return o.type == ObjType::Text ? replaceObjectText(o, q) : 0;
     case What::Font: {
-        if (!fontMatches(o, q)) return 0;
+        if (o.type != ObjType::Text) return 0;
         bool ch = false;
-        if (!q.fontTo.isEmpty() && o.fontFamily != q.fontTo) { o.fontFamily = q.fontTo; ch = true; }
-        if (q.sizeTo > 0 && std::abs(o.fontSize - q.sizeTo) > 1e-9) { o.fontSize = q.sizeTo; ch = true; }
-        return ch ? 1 : 0;
+        const QString oldBaseFam = o.fontFamily;
+        const double oldBaseSz = o.fontSize;
+        const bool baseMatched = styleFontMatches(oldBaseFam, oldBaseSz, q);
+        for (TextRun &r : o.textRuns) {
+            const QString effFam = r.fontFamily.isEmpty() ? oldBaseFam : r.fontFamily;
+            const double effSz = r.fontSize > 0 ? r.fontSize : oldBaseSz;
+            if (styleFontMatches(effFam, effSz, q)) {
+                if (!q.fontTo.isEmpty() && effFam != q.fontTo) { r.fontFamily = q.fontTo; ch = true; }
+                if (q.sizeTo > 0 && std::abs(effSz - q.sizeTo) > 1e-9) { r.fontSize = q.sizeTo; ch = true; }
+            } else if (baseMatched) {
+                if (!q.fontTo.isEmpty() && r.fontFamily.isEmpty() && oldBaseFam != q.fontTo) r.fontFamily = oldBaseFam;
+                if (q.sizeTo > 0 && r.fontSize <= 0 && std::abs(oldBaseSz - q.sizeTo) > 1e-9) r.fontSize = oldBaseSz;
+            }
+        }
+        if (baseMatched) {
+            if (!q.fontTo.isEmpty() && o.fontFamily != q.fontTo) { o.fontFamily = q.fontTo; ch = true; }
+            if (q.sizeTo > 0 && std::abs(o.fontSize - q.sizeTo) > 1e-9) { o.fontSize = q.sizeTo; ch = true; }
+        }
+        if (ch) {
+            textruns::normalize(o);
+            o.fitTextBox();
+            return 1;
+        }
+        return 0;
     }
     case What::Url:
         if (o.link.isEmpty()) return 0;
@@ -197,6 +289,7 @@ static int replaceInImpl(VObject &o, const Query &q, bool visibleOnly) {
     case What::Color: case What::NonWebColor: {
         int n = 0;
         eachColor(o, q, visibleOnly, [&](QColor &c, const QString &) { n += replaceField(c, q) ? 1 : 0; });
+        if (n > 0 && o.type == ObjType::Text && !o.textRuns.isEmpty()) textruns::normalize(o);
         if (q.pixels && o.type == ObjType::Bitmap && !o.image.isNull()) n += replacePixels(o.image, q) > 0 ? 1 : 0;
         return n;
     }

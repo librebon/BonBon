@@ -1,6 +1,7 @@
 #include "Brand.h"
 #include <utility>
 #include "Styles.h"
+#include "TextRuns.h"
 #include "Fills.h"
 #include "Render.h"
 #include "io/LwdFormat.h"
@@ -74,10 +75,37 @@ bool applyOne(const Style &s, VObject &o) {
     if (o.isWeb()) return false;
     bool changed = false;
     const bool vector = o.isVector();
-    if (s.hasFill && vector && !sameFill(o, s.attrs)) { copyFill(s.attrs, o); changed = true; }
+    if (s.hasFill && vector) {
+        bool hasRunColors = false;
+        if (o.type == ObjType::Text) {
+            for (const TextRun &r : o.textRuns) {
+                if (r.color.isValid()) { hasRunColors = true; break; }
+            }
+        }
+        if (!sameFill(o, s.attrs) || hasRunColors) {
+            copyFill(s.attrs, o);
+            if (hasRunColors) textruns::clearRunColors(o);
+            changed = true;
+        }
+    }
     if (s.hasStroke && vector && !sameStroke(o, s.attrs)) { copyStroke(s.attrs, o); changed = true; }
     if (s.hasEffects && !sameEffects(o.effects, s.attrs.effects)) { o.effects = s.attrs.effects; changed = true; }
-    if (s.hasText && o.type == ObjType::Text && !sameText(o, s.attrs)) { copyText(s.attrs, o); o.fitTextBox(); changed = true; }
+    if (s.hasText && o.type == ObjType::Text) {
+        bool hasRunText = false;
+        for (const TextRun &r : o.textRuns) {
+            if (!r.fontFamily.isEmpty() || r.fontSize > 0 || r.bold >= 0 || r.italic >= 0 || r.underline >= 0
+                || r.hasKerning || r.hasHScale || r.hasBaselineShift) {
+                hasRunText = true;
+                break;
+            }
+        }
+        if (!sameText(o, s.attrs) || hasRunText) {
+            copyText(s.attrs, o);
+            if (hasRunText) textruns::clearRunTextProps(o);
+            o.fitTextBox();
+            changed = true;
+        }
+    }
     if (s.hasOpacityBlend && o.opacity != s.attrs.opacity) { o.opacity = s.attrs.opacity; changed = true; }
     if (s.hasOpacityBlend && o.blend != s.attrs.blend) { o.blend = s.attrs.blend; changed = true; }
     return changed;

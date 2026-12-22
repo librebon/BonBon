@@ -1,6 +1,7 @@
 #pragma once
 #include "core/Document.h"
 #include "io/HtmlExport.h"
+#include "io/CssExport.h"
 #include "core/Object.h"
 #include "io/ImageIO.h"
 #include "ClipboardImage.h"
@@ -30,6 +31,8 @@ public:
     QColor color() const { return m_color; }
     void setColor(const QColor &c);
     void setNone(bool none) { m_none = none; update(); }
+    void setMixed(bool mixed) { if (m_mixed != mixed) { m_mixed = mixed; update(); } }
+    bool isMixed() const { return m_mixed; }
     void setIconHint(const QIcon &i) { m_hint = i; update(); }
     void setTransparentChoice(bool on) { m_transparentChoice = on; }   // the pop-up offers "Transparent"
     bool isPreviewing() const { return m_previewing; }   // showing a hovered colour, not yet picked
@@ -49,6 +52,7 @@ private:
     QColor m_color = Qt::black;
     bool m_alpha;
     bool m_none = false;
+    bool m_mixed = false;
     bool m_transparentChoice = false;
     QIcon m_hint;
     QColor m_popupWorking;
@@ -202,7 +206,7 @@ private:
     void resolutionEdited();
     double unitFactor() const;   // pixels per displayed unit
     QDoubleSpinBox *m_w, *m_h, *m_res;
-    QComboBox *m_units, *m_resUnits;
+    QComboBox *m_preset, *m_units, *m_resUnits;
     QComboBox *m_bg;
     ColorButton *m_custom;
     QLabel *m_note;
@@ -372,8 +376,39 @@ public:
     QString path() const;
     html::Options options() const;
 private:
-    class QLineEdit *m_path, *m_images;
+    class QLineEdit *m_path, *m_images, *m_breakpoints;
     QComboBox *m_layout;
+    QCheckBox *m_lazyLoad, *m_retina2x, *m_retina3x, *m_avifFallback;
+};
+
+// File > Export CSS Sprite Sheet...
+class SpriteSheetDialog : public QDialog {
+    Q_OBJECT
+public:
+    SpriteSheetDialog(const QString &suggestedCssPath, QWidget *parent = nullptr);
+    QString cssPath() const;
+    cssexport::SpriteOptions options() const;
+private:
+    class QLineEdit *m_path, *m_prefix;
+    QComboBox *m_format;
+    QSpinBox *m_padding, *m_quality;
+    QCheckBox *m_retina2x;
+};
+
+// File > Export Social Share Image...
+class SocialShareDialog : public QDialog {
+    Q_OBJECT
+public:
+    SocialShareDialog(const QString &suggestedImgPath, const QString &defaultTitle, QWidget *parent = nullptr);
+    QString imagePath() const;
+    int targetWidth() const;
+    int targetHeight() const;
+    ExportOptions exportOptions() const;
+    cssexport::SocialMetaOptions metaOptions() const;
+private:
+    class QLineEdit *m_path, *m_title, *m_desc, *m_imageUrl, *m_pageUrl;
+    QComboBox *m_preset, *m_format;
+    QSpinBox *m_quality;
 };
 
 // View > Grid > Edit Grid...: spacing, colour, show and snap of the current document's grid.

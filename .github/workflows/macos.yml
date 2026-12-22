@@ -35,7 +35,7 @@ jobs:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       HOMEBREW_NO_ANALYTICS: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Install dependencies (Homebrew)
         run: |
@@ -80,7 +80,7 @@ jobs:
           shasum -a 256 Bonbon-*-macOS-*.dmg | tee SHA256SUMS-macos.txt
 
       - name: Upload workflow artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: Bonbon-macOS-dmg
           path: |

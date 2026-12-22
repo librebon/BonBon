@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(Libreworks VERSION 0.3.42 LANGUAGES C CXX)
+project(Libreworks VERSION 0.3.43 LANGUAGES C CXX)
 
 include(cmake/LwBrand.cmake)
 configure_file(${CMAKE_SOURCE_DIR}/src/brand/Brand.h.in
@@ -62,6 +62,7 @@ target_compile_options(lwpixelvendor PRIVATE -w)
 add_library(lwcore STATIC
   src/core/PixelScale.cpp src/core/PixelScale.h
   src/core/Object.cpp src/core/Object.h
+  src/core/TextRuns.cpp src/core/TextRuns.h
   src/core/Paths.cpp src/core/Paths.h
   src/core/FindReplace.cpp src/core/FindReplace.h
   src/core/Tablet.cpp src/core/Tablet.h
@@ -97,6 +98,7 @@ add_library(lwcore STATIC
   src/io/Zip.cpp src/io/Zip.h
   src/io/LwdFormat.cpp src/io/LwdFormat.h
   src/io/HtmlExport.cpp src/io/HtmlExport.h
+  src/io/CssExport.cpp src/io/CssExport.h
 )
 target_include_directories(lwcore PUBLIC src)
 target_include_directories(lwcore PRIVATE third_party ${JPEG_INCLUDE_DIRS})
@@ -636,6 +638,12 @@ add_dependencies(v073_test ${LW_EXE_NAME})
 target_compile_definitions(v073_test PRIVATE LW_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME v073 COMMAND v073_test)
 set_tests_properties(v073 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(web_export_test tests/web_export_test.cpp)
+target_link_libraries(web_export_test PRIVATE lwui Qt6::Test)
+add_dependencies(web_export_test ${LW_EXE_NAME})
+add_test(NAME web_export COMMAND web_export_test)
+set_tests_properties(web_export PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # AddressSanitizer: keep leak detection on, suppress the known fontconfig leak in ui_smoke.
 if(LW_SANITIZE)

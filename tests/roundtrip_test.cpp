@@ -1,6 +1,8 @@
 // Round-trip test: for each format, build a document, export, re-import and verify
 // dimensions and frame count (plus a rough pixel check for lossless formats).
 #include "core/Document.h"
+#include "core/TextRuns.h"
+#include "core/Paths.h"
 #include "io/ImageIO.h"
 #include "io/LwdFormat.h"
 #include "io/Codecs.h"
@@ -459,6 +461,87 @@ int main(int argc, char **argv) {
         Document *imp = Document::fromImageSeq(seq);
         report("Import animation as frames", imp->s.frames.size() == NF && imp->s.width == W, QStringLiteral("%1 frames").arg(imp->s.frames.size()));
         delete back; delete imp;
+    }
+
+    // Rich text runs: helpers, LWD v7 round-trip, legacy load, Convert to Paths
+    {
+        Document *td = Document::createNew(320, 120, Qt::white);
+        VObject tx;
+        tx.id = td->newId();
+        tx.type = ObjType::Text;
+        tx.text = QStringLiteral("Hello Red Blue");
+        tx.fontFamily = QStringLiteral("Sans Serif");
+        tx.fontSize = 24;
+        tx.fillOn = true;
+        tx.fill = QColor(0x10, 0x10, 0x10);
+        tx.strokeOn = false;
+        tx.textFixedWidth = true;
+        tx.rect = QRectF(10, 10, 280, 60);
+        {
+            TextStylePatch pRed;
+            pRed.setColor = true; pRed.color = QColor(0xE0, 0x10, 0x10);
+            pRed.setBold = true; pRed.bold = true;
+            pRed.setFontSize = true; pRed.fontSize = 32;
+            textruns::applyStyle(tx, 6, 3, pRed);
+            TextStylePatch pBlue;
+            pBlue.setColor = true; pBlue.color = QColor(0x10, 0x20, 0xE0);
+            pBlue.setItalic = true; pBlue.italic = true;
+            pBlue.setUnderline = true; pBlue.underline = true;
+            pBlue.setKerning = true; pBlue.kerning = 8.0;
+            textruns::applyStyle(tx, 10, 4, pBlue);
+        }
+        tx.fitTextBox();
+        const TextStyleSummary mixSum = textruns::summarizeRange(tx, 6, 8);
+        bool helperOk = tx.textRuns.size() == 2
+            && mixSum.mixedColor && mixSum.mixedBold && mixSum.mixedItalic && mixSum.mixedFontSize;
+        // Whole-object font size change updates base & clears run fontSize, while preserving per-run colors
+        VObject wholeTest = tx;
+        {
+            TextStylePatch pSz; pSz.setFontSize = true; pSz.fontSize = 20;
+            textruns::applyWholeObjectProperty(wholeTest, pSz);
+        }
+        helperOk = helperOk && qFuzzyCompare(wholeTest.fontSize, 20.0)
+            && textruns::styleAt(wholeTest, 6).color == QColor(0xE0, 0x10, 0x10)
+            && textruns::styleAt(wholeTest, 10).color == QColor(0x10, 0x20, 0xE0)
+            && qFuzzyCompare(textruns::styleAt(wholeTest, 6).fontSize, 20.0);
+        // Insert & erase keep runs aligned
+        textruns::insertText(wholeTest, 6, QStringLiteral("Big "));
+        textruns::eraseRange(wholeTest, 6, 4);
+        helperOk = helperOk && wholeTest.text == tx.text
+            && textruns::styleAt(wholeTest, 6).color == QColor(0xE0, 0x10, 0x10);
+        report("Rich text run helpers & mixed summary", helperOk);
+
+        // Convert to Paths produces non-empty outline from multi-run text
+        VObject pathCopy = tx;
+        const bool convOk = paths::toPath(pathCopy) && pathCopy.type == ObjType::Path && !pathCopy.points.isEmpty();
+        report("Rich text Convert to Paths", convOk);
+
+        td->addObject(tx);
+        QString rPath = tmp.filePath(QStringLiteral("richtext.lwd")), rErr;
+        bool saved = lwd::save(*td, rPath, &rErr);
+        Document *back = saved ? lwd::load(rPath, &rErr) : nullptr;
+        bool rtOk = back && !back->s.frames.isEmpty() && !back->s.frames[0].layers[0].isEmpty();
+        if (rtOk) {
+            const VObject &bo = back->s.frames[0].layers[0][0];
+            rtOk = bo.text == tx.text && bo.textFixedWidth == true && bo.textRuns == tx.textRuns
+                && maxDiff(td->render(0), back->render(0)) == 0;
+        }
+        report("LWD v7 rich text runs round-trip", rtOk, rErr);
+
+        // Legacy v7 text object without "runs" or "fixedWidth" loads cleanly
+        VObject legacy;
+        legacy.type = ObjType::Text;
+        legacy.text = QStringLiteral("Plain");
+        legacy.rect = QRectF(0, 0, 80, 30);
+        QJsonObject lj = lwd::objectToJson(legacy);
+        bool legacyOk = !lj.contains(QStringLiteral("runs")) && !lj.contains(QStringLiteral("fixedWidth"));
+        VObject legacyBack;
+        legacyOk = legacyOk && lwd::objectFromJson(lj, legacyBack) && legacyBack.text == QStringLiteral("Plain")
+            && legacyBack.textRuns.isEmpty() && !legacyBack.textFixedWidth;
+        report("LWD v7 legacy text without runs", legacyOk);
+
+        delete back;
+        delete td;
     }
 
     runFormatTests025(tmp.path(), [](const QString &n, bool ok, const QString &d) { report(n, ok, d); });

@@ -40,7 +40,6 @@ public:
     bool isContentSized() const { return m_contentSized; }
     QToolButton *header() const { return m_header; }
     // Dragging the header moves the panel (PanelDockManager); a click still collapses it.
-    bool isHeaderDragging() const { return m_headerDragging; }
 signals:
     void collapsedChanged(bool c);
 protected:

@@ -1,6 +1,7 @@
 // Document symbol operations (Library panel, Convert to Symbol, Tween Instances, ...).
 #include "Document.h"
 #include "Render.h"
+#include "TextRuns.h"
 #include <algorithm>
 
 namespace {
@@ -9,7 +10,7 @@ void placeObject(VObject &o, const QRectF &nb) {
     const QRectF ob = o.bounds();
     const double sy = ob.height() > 1e-9 ? nb.height() / ob.height() : 1.0;
     o.setBounds(nb);
-    if (o.type == ObjType::Text) o.fontSize = qMax(1.0, o.fontSize * sy);
+    if (o.type == ObjType::Text) textruns::scaleFontSizes(o, sy);
 }
 QRectF lerpRect(const QRectF &a, const QRectF &b, double t) {
     return QRectF(a.x() + (b.x() - a.x()) * t, a.y() + (b.y() - a.y()) * t,

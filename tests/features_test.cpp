@@ -768,7 +768,7 @@ private slots:
         std::unique_ptr<Document> d(Document::createNew(200, 200, Qt::white));
         VObject o;
         o.type = ObjType::Path;
-        o.points = QPolygonF({{10, 100}, {100, 100}, {150, 50}, {20, 20}, {60, 20}, {40, 60}});
+        o.points = QPolygonF({QPointF(10, 100), QPointF(100, 100), QPointF(150, 50), QPointF(20, 20), QPointF(60, 20), QPointF(40, 60)});
         o.hIn = o.points; o.hOut = o.points;
         o.hOut[0] = QPointF(40, 40); o.hIn[1] = QPointF(70, 40);
         o.contours = {3};
@@ -893,7 +893,7 @@ private slots:
         // expand stroke: an open line becomes a filled outline with the stroke colour
         VObject l;
         l.type = ObjType::Path;
-        l.points = QPolygonF({{10, 150}, {190, 150}});
+        l.points = QPolygonF({QPointF(10, 150), QPointF(190, 150)});
         l.strokeOn = true;
         l.stroke = Qt::magenta;
         l.strokeWidth = 4;
@@ -918,7 +918,7 @@ private slots:
         d->setSelection({r.id});
         d->commit(QStringLiteral("rect"));
         // a vertical cut through the middle splits the closed outline into two open pieces
-        QCOMPARE(paths::knife(*d, QPolygonF({{70, 0}, {70, 200}})), 1);
+        QCOMPARE(paths::knife(*d, QPolygonF({QPointF(70, 0), QPointF(70, 200)})), 1);
         d->commit(QStringLiteral("Knife"));
         QCOMPARE(d->objects(0).size(), 2);
         for (const VObject &o : d->objects(0)) {
@@ -931,7 +931,7 @@ private slots:
         QCOMPARE(d->objects(0).size(), 1);
         // a cut that misses changes nothing
         d->setSelection({r.id});
-        QCOMPARE(paths::knife(*d, QPolygonF({{150, 0}, {150, 200}})), 0);
+        QCOMPARE(paths::knife(*d, QPolygonF({QPointF(150, 0), QPointF(150, 200)})), 0);
 
         // knife through a curve: the pieces keep their curve handles
         VObject e;
@@ -940,7 +940,7 @@ private slots:
         e.id = d->newId();
         d->addObject(e, 0, false);
         d->setSelection({e.id});
-        QCOMPARE(paths::knife(*d, QPolygonF({{0, 70}, {200, 70}})), 1);
+        QCOMPARE(paths::knife(*d, QPolygonF({QPointF(0, 70), QPointF(200, 70)})), 1);
         int curved = 0;
         for (const VObject &o : d->objects(0)) if (o.type == ObjType::Path && o.hasCurves()) ++curved;
         QCOMPARE(curved, 2);

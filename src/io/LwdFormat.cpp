@@ -2,6 +2,7 @@
 #include "core/PixelScale.h"
 #include "core/CorePrefs.h"
 #include "LwdFormat.h"
+#include "core/TextRuns.h"
 #include "core/AutoShape.h"
 #include "core/Fills.h"
 #include "core/Procedural.h"
@@ -310,6 +311,8 @@ QJsonObject objJson(const VObject &o, QVector<zip::Entry> &files, const QString 
         if (o.paraIndent != 0) j["indent"] = o.paraIndent;
         if (o.paraSpaceBefore != 0) j["spaceBefore"] = o.paraSpaceBefore;
         if (o.paraSpaceAfter != 0) j["spaceAfter"] = o.paraSpaceAfter;
+        if (o.textFixedWidth) j["fixedWidth"] = true;
+        if (!o.textRuns.isEmpty()) j["runs"] = textruns::runsToJson(o.textRuns);
         if (o.textOnPath) {
             QJsonObject g;
             pathJson(o, g);
@@ -444,6 +447,8 @@ bool objFrom(const QJsonObject &j, const QMap<QString, QByteArray> &files, VObje
         o.paraIndent = j["indent"].toDouble(0);
         o.paraSpaceBefore = j["spaceBefore"].toDouble(0);
         o.paraSpaceAfter = j["spaceAfter"].toDouble(0);
+        o.textFixedWidth = j["fixedWidth"].toBool(false);
+        if (j.contains("runs")) { o.textRuns = textruns::runsFromJson(j["runs"].toArray()); textruns::normalize(o); }
         if (j.contains("onPath")) {
             const QJsonObject g = j["onPath"].toObject();
             pathFrom(g, o);

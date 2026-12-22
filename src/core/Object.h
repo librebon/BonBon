@@ -161,6 +161,42 @@ ObjType objTypeFromKey(const QString &k, bool *ok = nullptr);
 
 // Fill categories (Property Inspector "Fill category"). The gradient kinds follow Fireworks MX 2004.
 enum class FillKind { Solid, WebDither, Pattern, Linear, Radial, Cone, Contour, Satin, Starburst, Bars, Ripples, Waves, Ellipse, Rectangle };
+// Per-range character formatting override on a Text object (optional .lwd v7 field).
+// Unset fields inherit from the enclosing VObject's base text properties.
+struct TextRun {
+    int start = 0;   // UTF-16 code unit index into VObject::text
+    int length = 0;  // UTF-16 code unit count (> 0)
+    QString fontFamily;          // empty = inherit
+    double fontSize = 0;         // <= 0 = inherit
+    int bold = -1;               // -1 = inherit, 0 = false, 1 = true
+    int italic = -1;             // -1 = inherit, 0 = false, 1 = true
+    int underline = -1;          // -1 = inherit, 0 = false, 1 = true
+    bool hasKerning = false;
+    double kerning = 0;          // tracking, % of em
+    bool hasHScale = false;
+    double hScale = 100;         // horizontal glyph scale, %
+    bool hasBaselineShift = false;
+    double baselineShift = 0;    // px
+    QColor color;                // !isValid() = inherit from VObject::fill
+
+    bool isDefault() const {
+        return fontFamily.isEmpty() && fontSize <= 0 && bold < 0 && italic < 0 && underline < 0
+            && !hasKerning && !hasHScale && !hasBaselineShift && !color.isValid();
+    }
+    bool sameStyle(const TextRun &o) const {
+        return fontFamily == o.fontFamily
+            && qFuzzyCompare(fontSize + 1.0, o.fontSize + 1.0)
+            && bold == o.bold && italic == o.italic && underline == o.underline
+            && hasKerning == o.hasKerning && (!hasKerning || qFuzzyCompare(kerning + 1000.0, o.kerning + 1000.0))
+            && hasHScale == o.hasHScale && (!hasHScale || qFuzzyCompare(hScale + 1000.0, o.hScale + 1000.0))
+            && hasBaselineShift == o.hasBaselineShift && (!hasBaselineShift || qFuzzyCompare(baselineShift + 1000.0, o.baselineShift + 1000.0))
+            && color == o.color;
+    }
+    bool operator==(const TextRun &o) const {
+        return start == o.start && length == o.length && sameStyle(o);
+    }
+};
+
 struct VObject {
     quint64 id = 0;
     ObjType type = ObjType::Rect;
@@ -222,6 +258,9 @@ struct VObject {
     double paraIndent = 0;   // first-line indent, px
     double paraSpaceBefore = 0, paraSpaceAfter = 0; // paragraph spacing, px
     TextAA textAA = TextAA::Smooth;
+    QVector<TextRun> textRuns;   // optional per-selection character formatting overrides
+    bool textFixedWidth = false; // false = auto-width box, true = fixed-width wrapping box
+    bool hasTextRuns() const { return !textRuns.isEmpty(); }
 
     bool fillOn = true;
     QColor fill = QColor(0x66, 0x99, 0xCC);
@@ -369,7 +408,6 @@ struct Symbol {
     int frameCount() const { return qMax(1, int(frames.size())); }
 };
 
-#include <QTransform>
 // Symbol lookup while rendering: a document installs its symbol table for the duration of a
 // render (RAII); instances drawn outside any scope draw nothing.
 class SymbolScope {

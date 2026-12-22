@@ -304,6 +304,7 @@ signals:
     void structureChanged();   // layers/frames/objects/properties changed (refresh panels)
     void selectionChanged();
     void historyChanged();
+    void aboutToChangeFrame();
     void frameChanged();
     void viewSettingsChanged(); // grid or guides
 

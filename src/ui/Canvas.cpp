@@ -23,6 +23,9 @@
 #include "core/PixelEdit.h"
 #include "core/Paths.h"
 #include <QApplication>
+#include <QClipboard>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QElapsedTimer>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QSet>
@@ -109,10 +112,41 @@ Canvas::Canvas(Document *doc, QWidget *parent) : QWidget(parent), m_doc(doc) {
         }
         update();
     });
-    connect(doc, &Document::structureChanged, this, [this] { m_selOutlinesValid = false; });
-    connect(doc, &Document::historyChanged, this, [this] { m_selOutlinesValid = false; });
+    m_caretTimer = new QTimer(this);
+    m_caretTimer->setInterval(530);
+    connect(m_caretTimer, &QTimer::timeout, this, [this] {
+        if (!m_textEdit.active) { m_caretTimer->stop(); return; }
+        if (m_textEdit.anchor != m_textEdit.cursor) return; // no caret drawn while text is selected
+        m_textEdit.caretVisible = !m_textEdit.caretVisible;
+        if (const VObject *o = m_doc ? m_doc->find(m_textEdit.objId) : nullptr; o && o->type == ObjType::Text) {
+            const QRectF cr = textEditLayout(*o).caretRect(*o, m_textEdit.cursor);
+            const QTransform viewT = QTransform::fromScale(m_zoom, m_zoom) * QTransform::fromTranslate(m_origin.x(), m_origin.y());
+            const QTransform objToView = o->hasXform() ? (o->xform * viewT) : viewT;
+            update(objToView.mapRect(cr).toAlignedRect().adjusted(-4, -4, 4, 4));
+            return;
+        }
+        update();
+    });
+    auto syncTextEdit = [this] {
+        if (!m_textEdit.active) return;
+        m_textEdit.layoutValid = false;
+        if (m_textEdit.committing) return;
+        VObject *o = m_doc ? m_doc->find(m_textEdit.objId) : nullptr;
+        if (!o || o->type != ObjType::Text) {
+            finishTextEdit(false);
+            return;
+        }
+        const int n = o->text.size();
+        m_textEdit.cursor = qBound(0, m_textEdit.cursor, n);
+        m_textEdit.anchor = qBound(0, m_textEdit.anchor, n);
+        emit textEditStateChanged();
+    };
+    connect(doc, &Document::aboutToChangeFrame, this, [this] { if (m_textEdit.active) finishTextEdit(true); });
+    connect(doc, &Document::structureChanged, this, [this, syncTextEdit] { m_selOutlinesValid = false; syncTextEdit(); });
+    connect(doc, &Document::historyChanged, this, [this, syncTextEdit] { m_selOutlinesValid = false; syncTextEdit(); });
     connect(doc, &Document::viewSettingsChanged, this, qOverload<>(&QWidget::update));
     connect(&appState(), &AppState::toolChanged, this, [this](Tool) {
+        if (m_textEdit.active && appState().tool() != Tool::Text) finishTextEdit(true);
         if (m_cropActive && appState().tool() != Tool::Crop) cancelCrop();
         if (!m_penPts.isEmpty() && appState().tool() != m_penTool) finishPen();
         if (!m_poly.isEmpty() && appState().tool() != Tool::PolyLasso) cancelPolyLasso();
@@ -414,6 +448,7 @@ void Canvas::applyPaintFrameDirty()
 }
 
 void Canvas::onDocChanged() {
+    m_textEdit.layoutValid = false;
     if (m_inPaintFrame) {
         QRectF r;
         if (m_doc->partialChange(&r)) m_paintFrameDirty |= r;
@@ -865,7 +900,7 @@ void Canvas::paintEvent(QPaintEvent *e) {
     // Hide Edges hides the selection outlines and handles, but not the Subselection anchors:
     // they stay grabbable, so they stay visible (as the hover anchors of unselected paths do).
     const bool subAnchorsOnly = hideEdges && !sel.isEmpty() && effectiveTool() == Tool::Subselect;
-    if (!sel.isEmpty() && (!hideEdges || subAnchorsOnly)) {
+    if (!sel.isEmpty() && (!hideEdges || subAnchorsOnly) && !m_textEdit.active) {
         // keep the selection colour, but give it a contrasting halo (text boxes included). The
         // outlines and their 3 px halo strokes are cached (P9); filling the cached stroke is
         // pixel-identical to stroking with overlay::halo's pen
@@ -1167,6 +1202,15 @@ void Canvas::paintEvent(QPaintEvent *e) {
     }
     // Brush-size circle is an overlay, never part of m_viewCache, and is drawn
     // last so a dirty update that missed the previous ring cannot leave a trail
+    if (m_drag == Drag::TextBox && !m_rubber.isEmpty()) {
+        const QRectF vr = t.mapRect(m_rubber);
+        p.save();
+        p.setPen(QPen(QColor(0x33, 0x88, 0xFF), 1.0, Qt::DashLine));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(vr);
+        p.restore();
+    }
+    if (m_textEdit.active) drawTextEditOverlay(p, t);
     // on top of the stroke. update() callers must union brushCursorViewRect().
     const bool pathBrush = tool == Tool::Freeform || tool == Tool::ReshapeArea || tool == Tool::PathScrubber;
     if ((tool == Tool::Brush || tool == Tool::Eraser || isRetouch(tool) || tool == Tool::ContentAware || pathBrush)
@@ -1349,6 +1393,7 @@ void Canvas::revealBrushCursor()
 }
 
 void Canvas::updateCursor() {
+    if (m_textEdit.active && !m_space) { setCursor(Qt::IBeamCursor); return; }
     const Tool et = effectiveTool();
     if (et == Tool::PathScrubber) { setCursor(scrubCursor(scrubCursorMinus())); return; }
     const bool painting = et == Tool::Brush || et == Tool::Eraser || et == Tool::Blur || et == Tool::Sharpen || et == Tool::Dodge
@@ -3031,6 +3076,9 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
     const bool twoColor = pencilTwoColorActive() && (e->button() == Qt::LeftButton || e->button() == Qt::RightButton);
     if (e->button() == Qt::RightButton && !twoColor) return;
     if (m_doc->s.layers.isEmpty()) return;
+    if (m_textEdit.active && e->button() == Qt::LeftButton && tool != Tool::Hand) {
+        if (textEditMousePress(e, rawD)) return;
+    }
     m_paintButton = twoColor ? e->button() : Qt::LeftButton;
 
     if (toolIsStub(tool)) {
@@ -3442,40 +3490,26 @@ void Canvas::mousePressEvent(QMouseEvent *e) {
         return;
     }
     case Tool::Text: {
-        quint64 hit = hitObject(d, true);
+        quint64 hit = hitObject(rawD, true);
         VObject *o = hit ? m_doc->find(hit) : nullptr;
-        if (o && o->type == ObjType::Text) { m_doc->selectOnly(hit); editText(o); return; }
+        if (o && o->type == ObjType::Text) {
+            m_doc->selectOnly(hit);
+            if (o->textOnPath || o->textOrientation == 1) {
+                editTextDialog(o);
+                return;
+            }
+            const int pos = textlayout::build(*o).hitTest(textEditDocToLocal(*o, rawD));
+            beginTextEdit(o, pos, false, false);
+            m_textEdit.mouseSelecting = true;
+            m_textEdit.clickSelectMode = 0;
+            m_clickCount = 1;
+            m_lastClickPos = e->position();
+            m_tripleClickTimer.restart();
+            return;
+        }
         if (m_doc->s.layers[m_doc->curLayer].locked) { status(QStringLiteral("The current layer is locked")); return; }
-        bool ok = false;
-        QString text = QInputDialog::getMultiLineText(this, QStringLiteral("Text"), QStringLiteral("Enter text:"), QString(), &ok);
-        if (!ok || text.isEmpty()) return;
-        VObject t;
-        t.type = ObjType::Text;
-        t.text = text;
-        t.fontFamily = appState().fontFamily;
-        t.fontSize = appState().fontSize;
-        t.bold = appState().bold;
-        t.italic = appState().italic;
-        t.underline = appState().underline;
-        t.textAlign = appState().textAlign;
-        t.textOrientation = appState().textOrientation;
-        t.textDirection = appState().textDirection;
-        t.paraIndent = appState().paraIndent;
-        t.paraSpaceBefore = appState().paraSpaceBefore;
-        t.paraSpaceAfter = appState().paraSpaceAfter;
-        t.kerning = appState().kerning;
-        t.leading = appState().leading;
-        t.hScale = appState().hScale;
-        t.baselineShift = appState().baselineShift;
-        t.textAA = appState().textAA;
-        t.fillOn = true;
-        t.fill = appState().textColor;
-        t.strokeOn = false;
-        t.rect = QRectF(d, QSizeF(10, 10));
-        t.fitTextBox();
-        t.name = text.section('\n', 0, 0).left(24);
-        m_doc->addObject(t);
-        m_doc->commit(QStringLiteral("Text"));
+        m_drag = Drag::TextBox;
+        m_rubber = QRectF(d, QSizeF(0, 0));
         return;
     }
     default: break;
@@ -3488,6 +3522,25 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
     m_hoverDoc = d;
     emit cursorMoved(d);
     if (QLineF(e->position(), m_pressView).length() > 2) m_moved = true;
+    if (m_textEdit.active && m_drag == Drag::None) {
+        if ((m_textEdit.mouseSelecting || m_textEdit.resizingWidth) && !(e->buttons() & Qt::LeftButton)) {
+            m_textEdit.mouseSelecting = false;
+            m_textEdit.resizingWidth = false;
+        }
+        if (m_textEdit.mouseSelecting || m_textEdit.resizingWidth) {
+            if (textEditMouseMove(e, d)) return;
+        }
+        if (const VObject *eo = m_doc ? m_doc->find(m_textEdit.objId) : nullptr; eo && eo->type == ObjType::Text) {
+            if (textEditRightHandleView(*eo).adjusted(-4, -4, 4, 4).contains(e->position())) {
+                setCursor(Qt::SizeHorCursor);
+            } else {
+                const QPointF lp = textEditDocToLocal(*eo, d);
+                const QRectF hitBox = eo->rect.normalized().adjusted(-6.0 / m_zoom, -6.0 / m_zoom, 6.0 / m_zoom, 6.0 / m_zoom);
+                setCursor(hitBox.contains(lp) || effectiveTool() == Tool::Text ? Qt::IBeamCursor : Qt::ArrowCursor);
+            }
+            return;
+        }
+    }
     const bool shift = e->modifiers() & Qt::ShiftModifier;
     if (m_drag != Drag::None) {
         const bool off = e->modifiers() & kNoSnapModifier;   // hold Ctrl: no snapping for now
@@ -3668,6 +3721,10 @@ void Canvas::mouseMoveEvent(QMouseEvent *e) {
     }
     case Drag::Lasso:
         m_lasso << d;
+        update();
+        return;
+    case Drag::TextBox:
+        m_rubber = QRectF(m_pressDoc, d).normalized();
         update();
         return;
     case Drag::ZoomRect:
@@ -4009,6 +4066,9 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e) {
     if (m_drag == Drag::Paint && pencilTwoColorActive() && e->button() != m_paintButton &&
         (e->button() == Qt::LeftButton || e->button() == Qt::RightButton))
         return;
+    if (m_textEdit.active && (m_textEdit.mouseSelecting || m_textEdit.resizingWidth)) {
+        if (textEditMouseRelease(e, toDoc(e->position()))) return;
+    }
     Drag drag = m_drag;
     m_drag = Drag::None;
     QPointF d = toDoc(e->position());
@@ -4025,6 +4085,45 @@ void Canvas::mouseReleaseEvent(QMouseEvent *e) {
         break;
     }
     case Drag::Pan: updateCursor(); break;
+    case Drag::TextBox: {
+        const QRectF r = m_rubber;
+        m_rubber = QRectF();
+        VObject t;
+        t.id = m_doc->newId();
+        t.type = ObjType::Text;
+        t.fontFamily = appState().fontFamily;
+        t.fontSize = appState().fontSize;
+        t.bold = appState().bold;
+        t.italic = appState().italic;
+        t.underline = appState().underline;
+        t.textAlign = appState().textAlign;
+        t.textOrientation = appState().textOrientation;
+        t.textDirection = appState().textDirection;
+        t.paraIndent = appState().paraIndent;
+        t.paraSpaceBefore = appState().paraSpaceBefore;
+        t.paraSpaceAfter = appState().paraSpaceAfter;
+        t.kerning = appState().kerning;
+        t.leading = appState().leading;
+        t.hScale = appState().hScale;
+        t.baselineShift = appState().baselineShift;
+        t.textAA = appState().textAA;
+        t.fillOn = true;
+        t.fill = appState().textColor;
+        t.strokeOn = false;
+        if (m_moved && r.width() * m_zoom >= 12.0) {
+            t.textFixedWidth = true;
+            t.rect = QRectF(r.topLeft(), QSizeF(qMax(20.0, r.width()), qMax(20.0, r.height())));
+        } else {
+            t.textFixedWidth = false;
+            t.rect = QRectF(m_pressDoc, QSizeF(12, 10));
+        }
+        t.fitTextBox();
+        const quint64 newId = t.id;
+        m_doc->addObject(t);
+        m_doc->notifyChanged();
+        if (VObject *added = m_doc->find(newId)) beginTextEdit(added, 0, false, true);
+        break;
+    }
     case Drag::ZoomRect: {
         QRectF r = m_rubber;
         m_rubber = QRectF();
@@ -4328,6 +4427,9 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent *e) {
     const auto snapGuideGuard = qScopeGuard([this] { invalidateSmartGuides(); });   // LIB-15
     QPointF d = toDoc(e->position());
     Tool tool = effectiveTool();
+    if (m_textEdit.active && e->button() == Qt::LeftButton) {
+        if (textEditMouseDoubleClick(e, d)) return;
+    }
     if (tool == Tool::PolyLasso && !m_poly.isEmpty()) {
         // the second click of the double-click already added a point
         if (m_poly.size() > 1 && QLineF(m_poly.last(), m_poly[m_poly.size() - 2]).length() < 3 / m_zoom) m_poly.removeLast();
@@ -4380,7 +4482,15 @@ void Canvas::mouseDoubleClickEvent(QMouseEvent *e) {
             update();
             return;
         }
-        if (o && o->type == ObjType::Text) editText(o);
+        if (o && o->type == ObjType::Text) {
+            m_doc->selectOnly(o->id);
+            if (o->textOnPath || o->textOrientation == 1) {
+                editTextDialog(o);
+            } else {
+                const int pos = textlayout::build(*o).hitTest(textEditDocToLocal(*o, d));
+                beginTextEdit(o, pos, false, false);
+            }
+        }
         else if (o && o->type == ObjType::Instance) emit editSymbolRequested(o->symbolId);
     }
 }
@@ -4601,6 +4711,27 @@ void Canvas::tabletEvent(QTabletEvent *e) {
 bool Canvas::event(QEvent *e) {
     if (e->type() == QEvent::ShortcutOverride) {
         auto *k = static_cast<QKeyEvent *>(e);
+        if (m_textEdit.active) {
+            const Qt::KeyboardModifiers mods = k->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+            const int key = k->key();
+            if (mods == Qt::NoModifier) {
+                if (!k->text().isEmpty() || key == Qt::Key_Backspace || key == Qt::Key_Delete
+                    || key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Escape
+                    || key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down
+                    || key == Qt::Key_Home || key == Qt::Key_End || key == Qt::Key_Space) {
+                    e->accept();
+                    return true;
+                }
+            } else if (mods == Qt::ControlModifier) {
+                if (key == Qt::Key_A || key == Qt::Key_C || key == Qt::Key_X || key == Qt::Key_V
+                    || key == Qt::Key_Z || key == Qt::Key_Y || key == Qt::Key_B || key == Qt::Key_I
+                    || key == Qt::Key_U || key == Qt::Key_Left || key == Qt::Key_Right
+                    || key == Qt::Key_Home || key == Qt::Key_End || key == Qt::Key_Backspace || key == Qt::Key_Delete) {
+                    e->accept();
+                    return true;
+                }
+            }
+        }
         auto &sm = shortcuts::Manager::get();
         // tool-in-progress: take confirm / cancel / remove-last over menu shortcuts
         if (!m_poly.isEmpty()) {
@@ -4627,6 +4758,7 @@ bool Canvas::event(QEvent *e) {
 }
 
 void Canvas::keyPressEvent(QKeyEvent *e) {
+    if (m_textEdit.active && textEditKeyPress(e)) return;
     auto &sm = shortcuts::Manager::get();
     // temporary pan (default Space) — hold
     if (sm.matches(QStringLiteral("canvas.tempPan"), e)) {
@@ -5003,16 +5135,786 @@ void Canvas::finishRedrawPath()
     update();
 }
 
-void Canvas::editText(VObject *o) {
+void Canvas::editTextDialog(VObject *o, bool isNew) {
+    if (!o || o->type != ObjType::Text || !m_doc) return;
+    if (m_textEdit.active) finishTextEdit(true);
+    const quint64 id = o->id;
     bool ok = false;
-    QString text = QInputDialog::getMultiLineText(this, QStringLiteral("Edit Text"), QStringLiteral("Text:"), o->text, &ok);
-    if (!ok || text == o->text) return;
-    quint64 id = o->id;
-    if (VObject *t = m_doc->find(id)) {
-        t->text = text;
-        t->fitTextBox();
-        m_doc->commit(QStringLiteral("Edit Text"));
+    const QString txt = QInputDialog::getMultiLineText(this, QStringLiteral("Edit Text"), QStringLiteral("Text:"), o->text, &ok);
+    o = m_doc->find(id);
+    if (!o || o->type != ObjType::Text) return;
+    auto dropIfNewEmpty = [&]() {
+        // Cancelling (or accepting empty text for) a freshly created object leaves no stray empty object.
+        if (!isNew || !o->text.isEmpty()) return;
+        int idx = -1;
+        if (QVector<VObject> *c = m_doc->containerOf(id, nullptr, &idx)) {
+            c->remove(idx);
+            m_doc->selection.remove(id);
+            m_doc->notifyChanged();
+            update();
+        }
+    };
+    if (!ok || txt == o->text) { dropIfNewEmpty(); return; }
+    // Replace only the changed span (common prefix / suffix kept) so rich-text runs stay
+    // aligned with the characters that were not edited.
+    const QString old = o->text;
+    int pre = 0;
+    while (pre < old.size() && pre < txt.size() && old.at(pre) == txt.at(pre)) ++pre;
+    int suf = 0;
+    while (suf < old.size() - pre && suf < txt.size() - pre
+           && old.at(old.size() - 1 - suf) == txt.at(txt.size() - 1 - suf)) ++suf;
+    const int delLen = old.size() - pre - suf;
+    if (delLen > 0) textruns::eraseRange(*o, pre, delLen);
+    const QString ins = txt.mid(pre, txt.size() - pre - suf);
+    if (!ins.isEmpty()) textruns::insertText(*o, pre, ins);
+    if (o->text != txt) { o->text = txt; textruns::normalize(*o); }
+    if (isNew && o->text.isEmpty()) { dropIfNewEmpty(); return; }
+    o->fitTextBox();
+    m_doc->commit(QStringLiteral("Edit Text"));
+    update();
+}
+
+const textlayout::Layout &Canvas::textEditLayout(const VObject &o) const {
+    if (!m_textEdit.layoutValid) {
+        m_textEdit.cachedLayout = textlayout::build(o);
+        m_textEdit.layoutValid = true;
     }
+    return m_textEdit.cachedLayout;
+}
+
+void Canvas::editText(VObject *o) {
+    if (!o || o->type != ObjType::Text) return;
+    m_doc->selectOnly(o->id);
+    if (o->textOnPath || o->textOrientation == 1) {
+        editTextDialog(o);
+        return;
+    }
+    beginTextEdit(o, o->text.size(), true, false);
+}
+
+bool Canvas::caretTimerActive() const {
+    return m_caretTimer && m_caretTimer->isActive();
+}
+
+void Canvas::textEditResetBlink() {
+    m_textEdit.caretVisible = true;
+    if (m_caretTimer && m_textEdit.active) m_caretTimer->start();
+}
+
+void Canvas::textEditEndMerge() {
+    if (m_textEdit.mergeOpen && m_doc) {
+        m_doc->endMerge();
+        m_textEdit.mergeOpen = false;
+    }
+}
+
+void Canvas::beginTextEdit(VObject *o, int cursorPos, bool selectAll, bool isNew) {
+    if (!o || o->type != ObjType::Text) return;
+    if (o->textOnPath || o->textOrientation == 1) {
+        editTextDialog(o, isNew);
+        return;
+    }
+    if (m_textEdit.active && m_textEdit.objId != o->id) finishTextEdit(true);
+    m_textEdit = TextEditState();
+    m_textEdit.active = true;
+    m_textEdit.objId = o->id;
+    m_textEdit.isNew = isNew;
+    const int n = o->text.size();
+    if (selectAll) {
+        m_textEdit.anchor = 0;
+        m_textEdit.cursor = n;
+    } else {
+        const int p = cursorPos < 0 ? n : qBound(0, cursorPos, n);
+        m_textEdit.anchor = p;
+        m_textEdit.cursor = p;
+    }
+    m_textEdit.caretVisible = true;
+    m_textEdit.hasTypingStyle = false;
+    m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+    setProperty("lwInlineEdit", true);
+    setFocus(Qt::OtherFocusReason);
+    if (m_caretTimer) m_caretTimer->start();
+    updateCursor();
+    update();
+    emit textEditStateChanged();
+}
+
+void Canvas::finishTextEdit(bool cancelEmpty) {
+    if (!m_textEdit.active) return;
+    textEditEndMerge();
+    if (m_caretTimer) m_caretTimer->stop();
+    const quint64 id = m_textEdit.objId;
+    const bool isNew = m_textEdit.isNew;
+    m_textEdit = TextEditState();
+    setProperty("lwInlineEdit", false);
+    if (m_doc) {
+        VObject *o = m_doc->find(id);
+        if (o && o->type == ObjType::Text && isNew && cancelEmpty && o->text.isEmpty()) {
+            int idx = -1;
+            if (QVector<VObject> *c = m_doc->containerOf(id, nullptr, &idx)) {
+                c->remove(idx);
+                m_doc->selection.remove(id);
+                m_doc->notifyChanged();
+            }
+        }
+    }
+    updateCursor();
+    update();
+    emit textEditStateChanged();
+}
+
+void Canvas::setTextEditSelection(int anchor, int cursor) {
+    if (!m_textEdit.active || !m_doc) return;
+    VObject *o = m_doc->find(m_textEdit.objId);
+    if (!o) return;
+    const int n = o->text.size();
+    m_textEdit.anchor = qBound(0, anchor, n);
+    m_textEdit.cursor = qBound(0, cursor, n);
+    m_textEdit.hasTypingStyle = false;
+    m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+    textEditResetBlink();
+    update();
+    emit textEditStateChanged();
+}
+
+TextStyleSummary Canvas::textEditStyleSummary() const {
+    if (!m_textEdit.active || !m_doc) return {};
+    const VObject *o = m_doc->find(m_textEdit.objId);
+    if (!o || o->type != ObjType::Text) return {};
+    const int s = textEditSelStart();
+    const int e = textEditSelEnd();
+    if (e > s) return textruns::summarizeRange(*o, s, e - s);
+    if (m_textEdit.hasTypingStyle) return textruns::summarizeStyle(m_textEdit.typingStyle);
+    return textruns::summarizeRange(*o, m_textEdit.cursor, 0);
+}
+
+void Canvas::textEditCommitEdit(const QString &label, bool merge) {
+    if (!m_doc || !m_textEdit.active) return;
+    VObject *o = m_doc->find(m_textEdit.objId);
+    if (o && o->type == ObjType::Text) {
+        if (o->name.isEmpty() || m_textEdit.isNew)
+            o->name = o->text.section(QLatin1Char('\n'), 0, 0).left(24);
+    }
+    if (merge) {
+        if (!m_textEdit.mergeOpen) {
+            m_doc->beginMerge();
+            m_textEdit.mergeOpen = true;
+        }
+    } else {
+        textEditEndMerge();
+    }
+    m_textEdit.isNew = false;
+    m_textEdit.layoutValid = false;
+    m_textEdit.committing = true;
+    const auto commitGuard = qScopeGuard([this] { m_textEdit.committing = false; });
+    m_doc->commit(label);
+}
+
+bool Canvas::applyTextEditStyle(const QString &label, const TextStylePatch &patch) {
+    if (!m_textEdit.active || !m_doc || patch.isEmpty()) return false;
+    VObject *o = m_doc->find(m_textEdit.objId);
+    if (!o || o->type != ObjType::Text) return false;
+    const int s = textEditSelStart();
+    const int e = textEditSelEnd();
+    if (e > s) {
+        textruns::applyStyle(*o, s, e - s, patch);
+        if (patch.setColor) o->fillOn = true;
+        o->fitTextBox();
+        textEditCommitEdit(label, false);
+        textEditResetBlink();
+        update();
+        emit textEditStateChanged();
+        return true;
+    }
+    // Empty selection (caret only): update typing style for subsequent typed characters
+    if (!m_textEdit.hasTypingStyle) {
+        const int idx = m_textEdit.cursor > 0 ? m_textEdit.cursor - 1 : 0;
+        m_textEdit.typingStyle = textruns::styleAt(*o, idx);
+        m_textEdit.hasTypingStyle = true;
+    }
+    textruns::applyPatchToStyle(m_textEdit.typingStyle, patch);
+    // If object is currently empty, also update its base properties so placeholder/caret reflects it
+    if (o->text.isEmpty()) {
+        textruns::applyWholeObjectProperty(*o, patch);
+        o->fitTextBox();
+        m_doc->notifyChanged();
+    }
+    textEditResetBlink();
+    update();
+    emit textEditStateChanged();
+    return true;
+}
+
+bool Canvas::applyTextEditParagraph(const QString &label, const std::function<void(VObject &)> &fn) {
+    if (!m_textEdit.active || !m_doc) return false;
+    VObject *o = m_doc->find(m_textEdit.objId);
+    if (!o || o->type != ObjType::Text) return false;
+    fn(*o);
+    o->fitTextBox();
+    textEditCommitEdit(label, false);
+    textEditResetBlink();
+    update();
+    emit textEditStateChanged();
+    return true;
+}
+
+QPointF Canvas::textEditDocToLocal(const VObject &o, const QPointF &docPt) const {
+    if (!o.hasXform()) return docPt;
+    bool ok = false;
+    const QTransform inv = o.xform.inverted(&ok);
+    return ok ? inv.map(docPt) : docPt;
+}
+
+QRectF Canvas::textEditRightHandleView(const VObject &o) const {
+    const QRectF r = o.rect.normalized();
+    const QPointF docPt(r.right(), r.top() + qMin(12.0, r.height() * 0.5));
+    const QPointF vp = toView(o.hasXform() ? o.xform.map(docPt) : docPt);
+    return QRectF(vp.x() - 4.0, vp.y() - 4.0, 8.0, 8.0);
+}
+
+void Canvas::drawTextEditOverlay(QPainter &p, const QTransform &viewT) const {
+    if (!m_textEdit.active || !m_doc) return;
+    const VObject *o = m_doc->find(m_textEdit.objId);
+    if (!o || o->type != ObjType::Text) return;
+
+    const textlayout::Layout &lay = textEditLayout(*o);
+    const QTransform objToView = o->hasXform() ? (o->xform * viewT) : viewT;
+
+    p.save();
+    // 1. Selection highlight rects (translucent accent blue, mapped through object transform)
+    const int s = textEditSelStart();
+    const int e = textEditSelEnd();
+    if (e > s) {
+        const QVector<QRectF> srs = lay.selectionRects(s, e);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x33, 0x90, 0xFF, 96));
+        for (const QRectF &sr : srs) {
+            const QPolygonF poly = objToView.map(QPolygonF({
+                QPointF(sr.left(), sr.top()), QPointF(sr.right(), sr.top()),
+                QPointF(sr.right(), sr.bottom()), QPointF(sr.left(), sr.bottom())
+            }));
+            p.drawPolygon(poly);
+        }
+    }
+
+    // 2. Fireworks-style blue dashed edit frame around the text box
+    const QRectF r = o->rect.normalized();
+    const QPolygonF boxPoly = objToView.map(QPolygonF({
+        QPointF(r.left(), r.top()), QPointF(r.right(), r.top()),
+        QPointF(r.right(), r.bottom()), QPointF(r.left(), r.bottom())
+    }));
+    p.setRenderHint(QPainter::Antialiasing, o->hasXform());
+    p.setPen(QPen(QColor(0x2A, 0x7F, 0xE5), 1.0, Qt::DashLine));
+    p.setBrush(Qt::NoBrush);
+    p.drawPolygon(boxPoly);
+
+    // 3. Top-right auto/fixed width handle (hollow = auto-width, filled = fixed-width)
+    const QRectF hr = textEditRightHandleView(*o);
+    p.setPen(QPen(QColor(0x2A, 0x7F, 0xE5), 1.2));
+    p.setBrush(o->textFixedWidth ? QBrush(QColor(0x2A, 0x7F, 0xE5)) : QBrush(Qt::white));
+    p.drawRect(hr);
+
+    // 4. Blinking caret (only when selection is empty)
+    if (s == e && m_textEdit.caretVisible) {
+        const QRectF cr = lay.caretRect(*o, m_textEdit.cursor);
+        const QPointF p0 = objToView.map(QPointF(cr.left(), cr.top()));
+        const QPointF p1 = objToView.map(QPointF(cr.left(), cr.bottom()));
+        p.setPen(QPen(QColor(0x10, 0x10, 0x10), 1.5));
+        p.drawLine(p0, p1);
+    }
+    p.restore();
+}
+
+void Canvas::textEditWordBounds(const QString &text, int pos, int &start, int &end) {
+    const int n = text.size();
+    pos = qBound(0, pos, n);
+    if (n == 0) { start = end = 0; return; }
+    if (pos == n) pos = n - 1;
+    auto isWord = [](QChar c) { return c.isLetterOrNumber() || c == QLatin1Char('_'); };
+    const bool w = isWord(text[pos]);
+    const bool sp = text[pos].isSpace();
+    start = pos;
+    end = pos + 1;
+    while (start > 0 && (w ? isWord(text[start - 1]) : (sp ? text[start - 1].isSpace() : (!isWord(text[start - 1]) && !text[start - 1].isSpace()))))
+        --start;
+    while (end < n && (w ? isWord(text[end]) : (sp ? text[end].isSpace() : (!isWord(text[end]) && !text[end].isSpace()))))
+        ++end;
+}
+
+int Canvas::textEditPrevWord(const QString &text, int pos) {
+    pos = qBound(0, pos, text.size());
+    auto isWord = [](QChar c) { return c.isLetterOrNumber() || c == QLatin1Char('_'); };
+    while (pos > 0 && !isWord(text[pos - 1])) --pos;
+    while (pos > 0 && isWord(text[pos - 1])) --pos;
+    return pos;
+}
+
+int Canvas::textEditNextWord(const QString &text, int pos) {
+    const int n = text.size();
+    pos = qBound(0, pos, n);
+    auto isWord = [](QChar c) { return c.isLetterOrNumber() || c == QLatin1Char('_'); };
+    while (pos < n && isWord(text[pos])) ++pos;
+    while (pos < n && !isWord(text[pos])) ++pos;
+    return pos;
+}
+
+bool Canvas::textEditMousePress(QMouseEvent *e, const QPointF &docPt) {
+    VObject *o = m_doc ? m_doc->find(m_textEdit.objId) : nullptr;
+    if (!o || o->type != ObjType::Text) { finishTextEdit(false); return false; }
+
+    // Check right-edge resize handle first
+    if (textEditRightHandleView(*o).adjusted(-4, -4, 4, 4).contains(e->position())) {
+        textEditEndMerge();
+        m_textEdit.resizingWidth = true;
+        m_textEdit.dragStartDoc = textEditDocToLocal(*o, docPt);
+        m_textEdit.origWidth = o->rect.normalized().width();
+        m_textEdit.origFixedWidth = o->textFixedWidth;
+        return true;
+    }
+
+    const QPointF localPt = textEditDocToLocal(*o, docPt);
+    const QRectF hitBox = o->rect.normalized().adjusted(-6.0 / m_zoom, -6.0 / m_zoom, 6.0 / m_zoom, 6.0 / m_zoom);
+    if (!hitBox.contains(localPt)) {
+        // Clicked outside the edited text box: commit and exit!
+        finishTextEdit(true);
+        return false; // let normal tool press proceed (e.g. click another text object or pointer select)
+    }
+
+    textEditEndMerge();
+    const textlayout::Layout &lay = textEditLayout(*o);
+    const int pos = lay.hitTest(localPt);
+
+    // Triple-click detection
+    const bool rapid = m_tripleClickTimer.isValid()
+        && m_tripleClickTimer.elapsed() <= QApplication::doubleClickInterval()
+        && QLineF(e->position(), m_lastClickPos).length() < 8.0;
+    if (rapid && m_clickCount == 2) {
+        m_clickCount = 3;
+        int ls = 0, le = 0;
+        lay.lineBounds(pos, ls, le);
+        m_textEdit.clickSelectMode = 2;
+        m_textEdit.clickAnchorStart = ls;
+        m_textEdit.clickAnchorEnd = le;
+        m_textEdit.anchor = ls;
+        m_textEdit.cursor = le;
+        m_textEdit.mouseSelecting = true;
+    } else {
+        m_clickCount = 1;
+        m_lastClickPos = e->position();
+        m_tripleClickTimer.restart();
+        m_textEdit.clickSelectMode = 0;
+        if (e->modifiers() & Qt::ShiftModifier) {
+            m_textEdit.cursor = pos;
+        } else {
+            m_textEdit.anchor = pos;
+            m_textEdit.cursor = pos;
+        }
+        m_textEdit.mouseSelecting = true;
+    }
+    m_textEdit.hasTypingStyle = false;
+    m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+    textEditResetBlink();
+    update();
+    emit textEditStateChanged();
+    return true;
+}
+
+bool Canvas::textEditMouseDoubleClick(QMouseEvent *e, const QPointF &docPt) {
+    VObject *o = m_doc ? m_doc->find(m_textEdit.objId) : nullptr;
+    if (!o || o->type != ObjType::Text) return false;
+    const QPointF localPt = textEditDocToLocal(*o, docPt);
+    const QRectF hitBox = o->rect.normalized().adjusted(-6.0 / m_zoom, -6.0 / m_zoom, 6.0 / m_zoom, 6.0 / m_zoom);
+    if (!hitBox.contains(localPt)) return false;
+
+    m_clickCount = 2;
+    m_lastClickPos = e->position();
+    m_tripleClickTimer.restart();
+    const int pos = textEditLayout(*o).hitTest(localPt);
+    int ws = 0, we = 0;
+    textEditWordBounds(o->text, pos, ws, we);
+    m_textEdit.clickSelectMode = 1;
+    m_textEdit.clickAnchorStart = ws;
+    m_textEdit.clickAnchorEnd = we;
+    m_textEdit.anchor = ws;
+    m_textEdit.cursor = we;
+    m_textEdit.mouseSelecting = true;
+    m_textEdit.hasTypingStyle = false;
+    m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+    textEditResetBlink();
+    update();
+    emit textEditStateChanged();
+    return true;
+}
+
+bool Canvas::textEditMouseMove(QMouseEvent *, const QPointF &docPt) {
+    VObject *o = m_doc ? m_doc->find(m_textEdit.objId) : nullptr;
+    if (!o || o->type != ObjType::Text) return false;
+    const QPointF localPt = textEditDocToLocal(*o, docPt);
+    if (m_textEdit.resizingWidth) {
+        const double dx = localPt.x() - m_textEdit.dragStartDoc.x();
+        if (std::abs(dx) < 1e-6) return true;
+        const double nw = qMax(20.0, m_textEdit.origWidth + dx);
+        o->textFixedWidth = true;
+        o->rect.setWidth(nw);
+        o->fitTextBox();
+        m_textEdit.layoutValid = false;
+        m_doc->notifyChanged();
+        update();
+        return true;
+    }
+    if (m_textEdit.mouseSelecting) {
+        const int oldAnchor = m_textEdit.anchor;
+        const int oldCursor = m_textEdit.cursor;
+        const textlayout::Layout &lay = textEditLayout(*o);
+        const int pos = lay.hitTest(localPt);
+        if (m_textEdit.clickSelectMode == 1) {
+            int ws = 0, we = 0;
+            textEditWordBounds(o->text, pos, ws, we);
+            if (pos < m_textEdit.clickAnchorStart) {
+                m_textEdit.anchor = m_textEdit.clickAnchorEnd;
+                m_textEdit.cursor = ws;
+            } else {
+                m_textEdit.anchor = m_textEdit.clickAnchorStart;
+                m_textEdit.cursor = we;
+            }
+        } else if (m_textEdit.clickSelectMode == 2) {
+            int ls = 0, le = 0;
+            lay.lineBounds(pos, ls, le);
+            if (pos < m_textEdit.clickAnchorStart) {
+                m_textEdit.anchor = m_textEdit.clickAnchorEnd;
+                m_textEdit.cursor = ls;
+            } else {
+                m_textEdit.anchor = m_textEdit.clickAnchorStart;
+                m_textEdit.cursor = le;
+            }
+        } else {
+            m_textEdit.cursor = pos;
+        }
+        if (m_textEdit.anchor == oldAnchor && m_textEdit.cursor == oldCursor) return true;
+        m_textEdit.hasTypingStyle = false;
+        m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+        textEditResetBlink();
+        update();
+        emit textEditStateChanged();
+        return true;
+    }
+    return false;
+}
+
+bool Canvas::textEditMouseRelease(QMouseEvent *, const QPointF &) {
+    if (m_textEdit.resizingWidth) {
+        m_textEdit.resizingWidth = false;
+        const VObject *o = m_doc ? m_doc->find(m_textEdit.objId) : nullptr;
+        if (o && (!qFuzzyCompare(o->rect.normalized().width() + 1000.0, m_textEdit.origWidth + 1000.0)
+                  || o->textFixedWidth != m_textEdit.origFixedWidth)) {
+            textEditCommitEdit(QStringLiteral("Resize Text Box"), false);
+        }
+        update();
+        emit textEditStateChanged();
+        return true;
+    }
+    if (m_textEdit.mouseSelecting) {
+        m_textEdit.mouseSelecting = false;
+        return true;
+    }
+    return false;
+}
+
+static constexpr const char *kRichTextMime = "application/x-libreworks-textruns";
+
+void Canvas::textEditCopy() {
+    if (!m_textEdit.active || !m_doc) return;
+    const VObject *o = m_doc->find(m_textEdit.objId);
+    if (!o) return;
+    const int s = textEditSelStart();
+    const int e = textEditSelEnd();
+    if (e <= s) return;
+    const QString plain = o->text.mid(s, e - s);
+    const QVector<TextRun> runs = textruns::extractRuns(*o, s, e - s);
+    auto *mime = new QMimeData;
+    mime->setText(plain);
+    QJsonObject obj;
+    obj[QStringLiteral("text")] = plain;
+    obj[QStringLiteral("runs")] = textruns::runsToJson(runs);
+    mime->setData(QLatin1String(kRichTextMime), QJsonDocument(obj).toJson(QJsonDocument::Compact));
+    QApplication::clipboard()->setMimeData(mime);
+}
+
+void Canvas::textEditCut() {
+    if (!m_textEdit.active || !m_doc) return;
+    VObject *o = m_doc->find(m_textEdit.objId);
+    if (!o) return;
+    const int s = textEditSelStart();
+    const int e = textEditSelEnd();
+    if (e <= s) return;
+    textEditCopy();
+    textruns::eraseRange(*o, s, e - s);
+    o->fitTextBox();
+    m_textEdit.anchor = m_textEdit.cursor = s;
+    m_textEdit.hasTypingStyle = false;
+    m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+    textEditCommitEdit(QStringLiteral("Cut Text"), false);
+    textEditResetBlink();
+    update();
+    emit textEditStateChanged();
+}
+
+void Canvas::textEditPaste() {
+    if (!m_textEdit.active || !m_doc) return;
+    VObject *o = m_doc->find(m_textEdit.objId);
+    if (!o) return;
+    const QMimeData *mime = QApplication::clipboard()->mimeData();
+    if (!mime) return;
+    const int s = textEditSelStart();
+    const int e = textEditSelEnd();
+    if (mime->hasFormat(QLatin1String(kRichTextMime))) {
+        const QJsonObject obj = QJsonDocument::fromJson(mime->data(QLatin1String(kRichTextMime))).object();
+        const QString txt = obj[QStringLiteral("text")].toString();
+        const QVector<TextRun> runs = textruns::runsFromJson(obj[QStringLiteral("runs")].toArray());
+        if (txt.isEmpty()) return;
+        if (e > s) textruns::eraseRange(*o, s, e - s);
+        textruns::insertRichText(*o, s, txt, runs);
+        o->fitTextBox();
+        m_textEdit.anchor = m_textEdit.cursor = s + txt.size();
+        m_textEdit.hasTypingStyle = false;
+        m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+        textEditCommitEdit(QStringLiteral("Paste Text"), false);
+        textEditResetBlink();
+        update();
+        emit textEditStateChanged();
+        return;
+    }
+    QString txt = mime->text();
+    if (txt.isEmpty()) return;
+    txt.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    txt.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    if (e > s) textruns::eraseRange(*o, s, e - s);
+    textruns::insertText(*o, s, txt, m_textEdit.hasTypingStyle ? &m_textEdit.typingStyle : nullptr);
+    o->fitTextBox();
+    m_textEdit.anchor = m_textEdit.cursor = s + txt.size();
+    m_textEdit.hasTypingStyle = false;
+    m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+    textEditCommitEdit(QStringLiteral("Paste Text"), false);
+    textEditResetBlink();
+    update();
+    emit textEditStateChanged();
+}
+
+bool Canvas::textEditKeyPress(QKeyEvent *e) {
+    VObject *o = m_doc ? m_doc->find(m_textEdit.objId) : nullptr;
+    if (!o || o->type != ObjType::Text) { finishTextEdit(false); return false; }
+
+    const int key = e->key();
+    const bool shift = e->modifiers() & Qt::ShiftModifier;
+    const bool ctrl = e->modifiers() & Qt::ControlModifier;
+    const bool alt = e->modifiers() & Qt::AltModifier;
+    const int n = o->text.size();
+    const int s = textEditSelStart();
+    const int end = textEditSelEnd();
+
+    // Esc: commit and exit in-place editing
+    if (key == Qt::Key_Escape) {
+        finishTextEdit(true);
+        return true;
+    }
+
+    // Ctrl shortcuts
+    if (ctrl && !alt) {
+        if (key == Qt::Key_A) {
+            textEditEndMerge();
+            m_textEdit.anchor = 0;
+            m_textEdit.cursor = n;
+            m_textEdit.hasTypingStyle = false;
+            m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+            textEditResetBlink();
+            update();
+            emit textEditStateChanged();
+            return true;
+        }
+        if (key == Qt::Key_C) { textEditCopy(); return true; }
+        if (key == Qt::Key_X) { textEditCut(); return true; }
+        if (key == Qt::Key_V) { textEditPaste(); return true; }
+        if (key == Qt::Key_Z) {
+            textEditEndMerge();
+            if (shift) m_doc->redo(); else m_doc->undo();
+            if (VObject *cur = m_doc->find(m_textEdit.objId)) {
+                m_textEdit.cursor = qBound(0, m_textEdit.cursor, cur->text.size());
+                m_textEdit.anchor = m_textEdit.cursor;
+                m_textEdit.hasTypingStyle = false;
+                textEditResetBlink();
+                update();
+                emit textEditStateChanged();
+            } else {
+                finishTextEdit(false);
+            }
+            return true;
+        }
+        if (key == Qt::Key_Y) {
+            textEditEndMerge();
+            m_doc->redo();
+            if (VObject *cur = m_doc->find(m_textEdit.objId)) {
+                m_textEdit.cursor = qBound(0, m_textEdit.cursor, cur->text.size());
+                m_textEdit.anchor = m_textEdit.cursor;
+                m_textEdit.hasTypingStyle = false;
+                textEditResetBlink();
+                update();
+                emit textEditStateChanged();
+            } else {
+                finishTextEdit(false);
+            }
+            return true;
+        }
+        if (key == Qt::Key_B) {
+            const TextStyleSummary sum = textEditStyleSummary();
+            TextStylePatch patch; patch.setBold = true; patch.bold = !(sum.style.bold && !sum.mixedBold);
+            applyTextEditStyle(QStringLiteral("Bold"), patch);
+            return true;
+        }
+        if (key == Qt::Key_I) {
+            const TextStyleSummary sum = textEditStyleSummary();
+            TextStylePatch patch; patch.setItalic = true; patch.italic = !(sum.style.italic && !sum.mixedItalic);
+            applyTextEditStyle(QStringLiteral("Italic"), patch);
+            return true;
+        }
+        if (key == Qt::Key_U) {
+            const TextStyleSummary sum = textEditStyleSummary();
+            TextStylePatch patch; patch.setUnderline = true; patch.underline = !(sum.style.underline && !sum.mixedUnderline);
+            applyTextEditStyle(QStringLiteral("Underline"), patch);
+            return true;
+        }
+    }
+
+    // Navigation
+    auto moveTo = [&](int nextPos, bool keepPrefX = false) {
+        textEditEndMerge();
+        nextPos = qBound(0, nextPos, n);
+        m_textEdit.cursor = nextPos;
+        if (!shift) m_textEdit.anchor = nextPos;
+        m_textEdit.hasTypingStyle = false;
+        if (!keepPrefX) m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+        textEditResetBlink();
+        update();
+        emit textEditStateChanged();
+    };
+
+    auto stepLeft = [&](int pos) {
+        if (pos <= 0) return 0;
+        --pos;
+        if (pos > 0 && o->text.at(pos).isLowSurrogate() && o->text.at(pos - 1).isHighSurrogate()) --pos;
+        return pos;
+    };
+    auto stepRight = [&](int pos) {
+        if (pos >= n) return n;
+        if (o->text.at(pos).isHighSurrogate() && pos + 1 < n && o->text.at(pos + 1).isLowSurrogate()) return pos + 2;
+        return pos + 1;
+    };
+
+    if (key == Qt::Key_Left) {
+        if (!shift && end > s) moveTo(s);
+        else moveTo(ctrl ? textEditPrevWord(o->text, m_textEdit.cursor) : stepLeft(m_textEdit.cursor));
+        return true;
+    }
+    if (key == Qt::Key_Right) {
+        if (!shift && end > s) moveTo(end);
+        else moveTo(ctrl ? textEditNextWord(o->text, m_textEdit.cursor) : stepRight(m_textEdit.cursor));
+        return true;
+    }
+    if (key == Qt::Key_Home) {
+        if (ctrl) { moveTo(0); return true; }
+        int ls = 0, le = 0;
+        textEditLayout(*o).lineBounds(m_textEdit.cursor, ls, le);
+        moveTo(ls);
+        return true;
+    }
+    if (key == Qt::Key_End) {
+        if (ctrl) { moveTo(n); return true; }
+        int ls = 0, le = 0;
+        textEditLayout(*o).lineBounds(m_textEdit.cursor, ls, le);
+        moveTo(le);
+        return true;
+    }
+    if (key == Qt::Key_Up || key == Qt::Key_Down) {
+        const int nextPos = textEditLayout(*o).moveVertical(m_textEdit.cursor, key == Qt::Key_Down ? 1 : -1, m_textEdit.preferredX);
+        moveTo(nextPos, true);
+        return true;
+    }
+
+    // Backspace / Delete
+    if (key == Qt::Key_Backspace) {
+        if (end > s) {
+            textruns::eraseRange(*o, s, end - s);
+            m_textEdit.anchor = m_textEdit.cursor = s;
+        } else if (m_textEdit.cursor > 0) {
+            const int delStart = ctrl ? textEditPrevWord(o->text, m_textEdit.cursor) : stepLeft(m_textEdit.cursor);
+            textruns::eraseRange(*o, delStart, m_textEdit.cursor - delStart);
+            m_textEdit.anchor = m_textEdit.cursor = delStart;
+        } else {
+            return true;
+        }
+        o->fitTextBox();
+        m_textEdit.hasTypingStyle = false;
+        m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+        textEditCommitEdit(QStringLiteral("Edit Text"), true);
+        textEditResetBlink();
+        update();
+        emit textEditStateChanged();
+        return true;
+    }
+    if (key == Qt::Key_Delete) {
+        if (end > s) {
+            textruns::eraseRange(*o, s, end - s);
+            m_textEdit.anchor = m_textEdit.cursor = s;
+        } else if (m_textEdit.cursor < n) {
+            const int delEnd = ctrl ? textEditNextWord(o->text, m_textEdit.cursor) : stepRight(m_textEdit.cursor);
+            textruns::eraseRange(*o, m_textEdit.cursor, delEnd - m_textEdit.cursor);
+        } else {
+            return true;
+        }
+        o->fitTextBox();
+        m_textEdit.hasTypingStyle = false;
+        m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+        textEditCommitEdit(QStringLiteral("Edit Text"), true);
+        textEditResetBlink();
+        update();
+        emit textEditStateChanged();
+        return true;
+    }
+
+    // Enter / Return -> newline
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
+        const TextCharStyle *ts = m_textEdit.hasTypingStyle ? &m_textEdit.typingStyle : nullptr;
+        TextCharStyle preserved;
+        if (!ts && end > s) { preserved = textruns::styleAt(*o, s); ts = &preserved; }
+        if (end > s) textruns::eraseRange(*o, s, end - s);
+        textruns::insertText(*o, s, QStringLiteral("\n"), ts);
+        o->fitTextBox();
+        m_textEdit.anchor = m_textEdit.cursor = s + 1;
+        m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+        textEditCommitEdit(QStringLiteral("Edit Text"), true);
+        textEditResetBlink();
+        update();
+        emit textEditStateChanged();
+        return true;
+    }
+
+    // Printable character input
+    const QString ins = e->text();
+    if (!ctrl && !alt && !ins.isEmpty() && !ins.at(0).isNull() && ins.at(0).unicode() >= 32) {
+        const TextCharStyle *ts = m_textEdit.hasTypingStyle ? &m_textEdit.typingStyle : nullptr;
+        TextCharStyle preserved;
+        if (!ts && end > s) { preserved = textruns::styleAt(*o, s); ts = &preserved; }
+        if (end > s) textruns::eraseRange(*o, s, end - s);
+        textruns::insertText(*o, s, ins, ts);
+        o->fitTextBox();
+        m_textEdit.anchor = m_textEdit.cursor = s + ins.size();
+        m_textEdit.preferredX = std::numeric_limits<double>::quiet_NaN();
+        textEditCommitEdit(QStringLiteral("Edit Text"), true);
+        textEditResetBlink();
+        update();
+        emit textEditStateChanged();
+        return true;
+    }
+    return false;
 }
 
 // ---------------------------------------------------------------- Free Transform

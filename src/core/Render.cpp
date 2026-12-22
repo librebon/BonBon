@@ -1,4 +1,5 @@
 #include "Render.h"
+#include "TextRuns.h"
 #include "AutoShape.h"
 #include "Document.h"
 #include "Effects.h"
@@ -339,7 +340,21 @@ void drawBase(QPainter &p, const VObject &o) {
         const bool outline = o.strokeOn && o.strokeWidth > 0;
         const bool embolden = o.textAA == TextAA::Strong;
         const bool fancyFill = o.fillKind != FillKind::Solid || o.feather > 0 || (!o.texture.isEmpty() && o.textureAmount > 0);
-        if (outline || embolden || fancyFill || o.textOnPath) {
+        if ((o.hasTextRuns() || o.textFixedWidth) && !o.textOnPath && o.textOrientation == 0) {
+            const textlayout::Layout lay = textlayout::build(o);
+            const bool needPath = outline || fancyFill;
+            QPainterPath tp;
+            if (needPath) tp = lay.toPainterPath(o);
+            if (o.fillOn) {
+                if (fancyFill) {
+                    fills::fillShape(p, o, tp);
+                } else {
+                    lay.draw(p, o);
+                    if (embolden) lay.drawStrongStroke(p, o);
+                }
+            }
+            if (outline) fills::strokeShape(p, o, tp, true);
+        } else if (outline || embolden || fancyFill || o.textOnPath) {
             QPainterPath tp = o.textPath();
             if (o.fillOn) {
                 fills::fillShape(p, o, tp);

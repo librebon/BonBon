@@ -1312,7 +1312,7 @@ private slots:
         // an untouched Contour keeps its default handles through a rotation
         VObject rot = c;
         rot.type = ObjType::Path; rot.closed = true;
-        rot.points = QPolygonF({{10, 10}, {160, 10}, {160, 100}, {10, 100}});
+        rot.points = QPolygonF({QPointF(10, 10), QPointF(160, 10), QPointF(160, 100), QPointF(10, 100)});
         rot.hIn = rot.hOut = rot.points;
         xf::transformObject(rot, QTransform().rotate(30));
         QVERIFY(fills::contourHandlesDefault(rot));

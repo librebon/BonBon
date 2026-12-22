@@ -18,6 +18,7 @@
 #include "PopupSlider.h"
 #include "ZoomField.h"
 #include "io/HtmlExport.h"
+#include "io/CssExport.h"
 #include "io/DocIO.h"
 #include "FaviconDialog.h"
 #include "LiquifyDialog.h"
@@ -57,8 +58,6 @@
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QSpinBox>
-#include <QAbstractSpinBox>
-#include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QPointer>
 #include <QEventLoop>
@@ -67,9 +66,7 @@
 #include <atomic>
 #include <memory>
 #include <functional>
-#include <QTextEdit>
 #include <QTimer>
-#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <cmath>
 #include <QApplication>
@@ -93,12 +90,10 @@
 #include <QMimeData>
 #include <QScrollArea>
 #include <QSettings>
-#include "PreferencesDialog.h"
 #include <QStatusBar>
 #include <QStyle>
 #include <QTabWidget>
 #include <QToolBar>
-#include <QVBoxLayout>
 #include "core/PixelEdit.h"
 
 // Ends the document's open pixel edits (PixelEdit.h) when an operation returns without committing
@@ -666,6 +661,10 @@ void MainWindow::buildMenus() {
     connect(&appState(), &AppState::exportAreaRequested, this, [this](const QRect &r) { fileExportPreview(r); });
     m->addAction(act(QStringLiteral("file.exporthtml"), QStringLiteral("Export &HTML and Images..."), QKeySequence() /* Ctrl+Alt+Shift+R is Text > Align Right, as in FW */, [this] { fileExportHtml(); }));
     m->addAction(act(QStringLiteral("file.exportfavicons"), QStringLiteral("Export Fa&vicon / App Icons..."), {}, [this] { fileExportFavicons(); }));
+    m->addAction(act(QStringLiteral("file.exporthtmlcss"), QStringLiteral("Export HTML/CSS (Single File)..."), {}, [this] { fileExportCanvasHtml(); }));
+    m->addAction(act(QStringLiteral("file.exportcssvars"), QStringLiteral("Export CSS Variables..."), {}, [this] { fileExportCssVariables(); }));
+    m->addAction(act(QStringLiteral("file.exportspritesheet"), QStringLiteral("Export CSS Sprite Sheet..."), {}, [this] { fileExportSpriteSheet(); }));
+    m->addAction(act(QStringLiteral("file.exportsocial"), QStringLiteral("Export Social Share Image..."), {}, [this] { fileExportSocialShare(); }));
     m->addAction(act(QStringLiteral("file.exportslices"), QStringLiteral("Export &Slices..."), {}, [this] { exportSlices(); }));
     m->addAction(act(QStringLiteral("file.exportimagemap"), QStringLiteral("Export Image &Map..."), {}, [this] { exportImageMap(); }));
     m->addSeparator();
@@ -683,6 +682,7 @@ void MainWindow::buildMenus() {
     m->addSeparator();
     m->addAction(act(QStringLiteral("edit.cut"), QStringLiteral("Cu&t"), QKeySequence::Cut, [this] { editCopy(true); }));
     m->addAction(act(QStringLiteral("edit.copy"), QStringLiteral("&Copy"), QKeySequence::Copy, [this] { editCopy(false); }));
+    m->addAction(act(QStringLiteral("edit.copycss"), QStringLiteral("Copy as CS&S"), {}, [this] { editCopyAsCss(); }));
     m->addAction(act(QStringLiteral("edit.copymerged"), QStringLiteral("Copy &Merged"), QKeySequence(QStringLiteral("Ctrl+Shift+C")), withDoc([this](Document *d) {
         VObject piece;
         if (!copyPixels(d, true, &piece)) { statusBar()->showMessage(QStringLiteral("Copy Merged needs a pixel selection over visible pixels"), 4000); return; }
@@ -1474,7 +1474,8 @@ double MainWindow::stepTipSize(double v, int dir) {
 bool MainWindow::adjustTipSize(int dir, bool softness) {
     QWidget *f = QApplication::focusWidget();
     if (f && (qobject_cast<QLineEdit *>(f) || qobject_cast<QAbstractSpinBox *>(f) || qobject_cast<QTextEdit *>(f) ||
-              qobject_cast<QPlainTextEdit *>(f) || (f->parentWidget() && qobject_cast<QAbstractSpinBox *>(f->parentWidget()))))
+              qobject_cast<QPlainTextEdit *>(f) || (f->parentWidget() && qobject_cast<QAbstractSpinBox *>(f->parentWidget())) ||
+              f->property("lwInlineEdit").toBool()))
         return false;   // typing [ or ] into a field
     AppState &as = appState();
     const Tool t = as.tool();
@@ -1630,12 +1631,37 @@ void MainWindow::applyToolEnvironmentFrom(Document *d) {
     appState().applyEnvironment({}); // built-in defaults
 }
 
+void MainWindow::finishActiveTextEdit(Document *doc) {
+    if (!m_tabs) return;
+    if (doc) {
+        for (int i = 0; i < m_tabs->count(); ++i) {
+            if (auto *v = qobject_cast<DocumentView *>(m_tabs->widget(i)); v && v->doc() == doc && v->canvas()->isTextEditing()) {
+                v->canvas()->finishTextEdit(true);
+            }
+        }
+        return;
+    }
+    if (auto *v = currentView(); v && v->canvas()->isTextEditing()) {
+        v->canvas()->finishTextEdit(true);
+    }
+}
+
 void MainWindow::currentChanged() {
+    if (m_tabs) {
+        DocumentView *cur = currentView();
+        for (int i = 0; i < m_tabs->count(); ++i) {
+            if (auto *v = qobject_cast<DocumentView *>(m_tabs->widget(i)); v && v != cur && v->canvas()->isTextEditing()) {
+                v->canvas()->finishTextEdit(true);
+            }
+        }
+    }
     updateOptimizeTitle();
     Document *d = currentDoc();
     if (m_envDoc && m_envDoc != d) syncToolEnvironmentTo(m_envDoc);
     if (d != m_envDoc) applyToolEnvironmentFrom(d);
+    if (m_pi->canvas() && (!currentView() || m_pi->canvas() != currentView()->canvas())) m_pi->canvas()->finishTextEdit(true);
     m_pi->setDocument(d);
+    m_pi->setCanvas(currentView() ? currentView()->canvas() : nullptr);
     m_layers->setDocument(d);
     m_frames->setDocument(d);
     m_history->setDocument(d);
@@ -1730,7 +1756,7 @@ void MainWindow::updateActions() {
     const bool pix = has && !d->pixelSelection.isEmpty();
     static const QStringList needDoc = {
         QStringLiteral("file.close"), QStringLiteral("file.save"), QStringLiteral("file.saveas"), QStringLiteral("file.export"),
-        QStringLiteral("file.exportpreview"), QStringLiteral("file.exporthtml"), QStringLiteral("file.exportfavicons"),
+        QStringLiteral("file.exportpreview"), QStringLiteral("file.exporthtml"), QStringLiteral("file.exportfavicons"), QStringLiteral("file.exporthtmlcss"), QStringLiteral("file.exportcssvars"), QStringLiteral("file.exportspritesheet"), QStringLiteral("file.exportsocial"),
         QStringLiteral("file.exportslices"), QStringLiteral("file.exportimagemap"),
         QStringLiteral("edit.insertframe"), QStringLiteral("edit.paste"), QStringLiteral("edit.pasteinplace"),
         QStringLiteral("select.all"), QStringLiteral("select.none"),
@@ -1746,7 +1772,7 @@ void MainWindow::updateActions() {
         QStringLiteral("anim.play"), QStringLiteral("anim.next"), QStringLiteral("anim.prev")};
     for (const QString &id : needDoc) if (auto *a = action(id)) a->setEnabled(has);
     static const QStringList needSel = {
-        QStringLiteral("edit.cut"), QStringLiteral("edit.copy"), QStringLiteral("edit.duplicate"), QStringLiteral("edit.clone"),
+        QStringLiteral("edit.cut"), QStringLiteral("edit.copy"), QStringLiteral("edit.copycss"), QStringLiteral("edit.duplicate"), QStringLiteral("edit.clone"),
         QStringLiteral("edit.insertslice"), QStringLiteral("edit.inserthotspot"),
         QStringLiteral("modify.flattensel"), QStringLiteral("arrange.front"), QStringLiteral("arrange.forward"), QStringLiteral("arrange.backward"),
         QStringLiteral("arrange.back"), QStringLiteral("modify.rot180"), QStringLiteral("modify.rot90cw"), QStringLiteral("modify.rot90ccw"),
@@ -2177,6 +2203,7 @@ void MainWindow::fileOpen() {
 }
 
 bool MainWindow::saveDocument(Document *doc, bool saveAs) {
+    finishActiveTextEdit(doc);
     if (auto it = m_symbolEdits.find(doc); it != m_symbolEdits.end()) {
         pushSymbolEdit(doc);
         if (it->parent) return saveDocument(it->parent, saveAs); // saving a symbol saves its document
@@ -2330,6 +2357,7 @@ bool MainWindow::exportTo(Document *doc, const QString &path, const ExportOption
 }
 
 void MainWindow::fileExport(const QRect &area) {
+    finishActiveTextEdit();
     Document *d = currentDoc();
     if (!d) return;
     ExportOptions o = d->exportOptions;
@@ -2472,6 +2500,7 @@ void MainWindow::insertWebObjects(ObjType type) {
 }
 
 void MainWindow::fileExportHtml() {
+    finishActiveTextEdit();
     Document *d = currentDoc();
     if (!d || !webFeaturesEnabled()) return;
     QString base = d->filePath.isEmpty() ? d->title() : QFileInfo(d->filePath).completeBaseName();
@@ -2505,6 +2534,7 @@ void MainWindow::fileExportHtml() {
 }
 
 void MainWindow::fileExportFavicons() {
+    finishActiveTextEdit();
     Document *d = currentDoc();
     if (!d) return;
     FaviconDialog dlg(*d, m_lastDir.isEmpty() ? QDir::homePath() : m_lastDir, this);
@@ -2528,7 +2558,133 @@ void MainWindow::fileExportFavicons() {
     box->open();
 }
 
+bool MainWindow::fileExportCanvasHtml(const QString &pathIn) {
+    finishActiveTextEdit();
+    Document *d = currentDoc();
+    if (!d) return false;
+    QString path = pathIn;
+    if (path.isEmpty()) {
+        QString base = d->filePath.isEmpty() ? d->title() : QFileInfo(d->filePath).completeBaseName();
+        brand::stripNativeExt(base);
+        path = filedialogs::getSaveFileName(this, QStringLiteral("Export HTML/CSS (Single File)"),
+                                            QDir(m_lastDir.isEmpty() ? QDir::homePath() : m_lastDir).filePath(base + QStringLiteral(".html")),
+                                            QStringLiteral("HTML (*.html *.htm)"));
+        if (path.isEmpty()) return false;
+    }
+    if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".html");
+    QString err;
+    if (!cssexport::exportCanvasHtml(*d, path, d->curFrame, {}, &err)) {
+        if (!qApp->property("lw_testing").toBool())
+            QMessageBox::warning(this, QStringLiteral("Export HTML/CSS"), QStringLiteral("Could not export %1:\n%2").arg(path, err));
+        return false;
+    }
+    m_lastDir = QFileInfo(path).absolutePath();
+    statusBar()->showMessage(QStringLiteral("Exported single-file HTML/CSS to %1").arg(path), 6000);
+    return true;
+}
+
+bool MainWindow::fileExportCssVariables(const QString &pathIn) {
+    finishActiveTextEdit();
+    Document *d = currentDoc();
+    if (!d) return false;
+    QString path = pathIn;
+    if (path.isEmpty()) {
+        QString base = d->filePath.isEmpty() ? d->title() : QFileInfo(d->filePath).completeBaseName();
+        brand::stripNativeExt(base);
+        path = filedialogs::getSaveFileName(this, QStringLiteral("Export CSS Variables"),
+                                            QDir(m_lastDir.isEmpty() ? QDir::homePath() : m_lastDir).filePath(base + QStringLiteral("-variables.css")),
+                                            QStringLiteral("CSS Stylesheet (*.css)"));
+        if (path.isEmpty()) return false;
+    }
+    if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".css");
+    QString err;
+    if (!cssexport::exportCssVariables(*d, path, d->curFrame, {}, &err)) {
+        if (!qApp->property("lw_testing").toBool())
+            QMessageBox::warning(this, QStringLiteral("Export CSS Variables"), QStringLiteral("Could not export %1:\n%2").arg(path, err));
+        return false;
+    }
+    m_lastDir = QFileInfo(path).absolutePath();
+    statusBar()->showMessage(QStringLiteral("Exported CSS variables to %1").arg(path), 6000);
+    return true;
+}
+
+bool MainWindow::editCopyAsCss() {
+    finishActiveTextEdit();
+    Document *d = currentDoc();
+    if (!d) return false;
+    const QVector<VObject *> sel = d->selectedObjects();
+    if (sel.isEmpty()) return false;
+    const QString css = cssexport::cssForSelection(sel);
+    if (css.isEmpty()) return false;
+    if (QClipboard *cb = QApplication::clipboard()) cb->setText(css);
+    statusBar()->showMessage(QStringLiteral("Copied CSS for %1 object(s) to clipboard").arg(sel.size()), 4000);
+    return true;
+}
+
+bool MainWindow::fileExportSpriteSheet(const QString &cssPathIn) {
+    finishActiveTextEdit();
+    Document *d = currentDoc();
+    if (!d) return false;
+    QString cssPath = cssPathIn;
+    cssexport::SpriteOptions opts;
+    if (cssPath.isEmpty()) {
+        QString base = d->filePath.isEmpty() ? d->title() : QFileInfo(d->filePath).completeBaseName();
+        brand::stripNativeExt(base);
+        SpriteSheetDialog dlg(QDir(m_lastDir.isEmpty() ? QDir::homePath() : m_lastDir).filePath(base + QStringLiteral("-sprites.css")), this);
+        if (dlg.exec() != QDialog::Accepted) return false;
+        cssPath = dlg.cssPath();
+        opts = dlg.options();
+        if (cssPath.isEmpty()) return false;
+    }
+    if (QFileInfo(cssPath).suffix().isEmpty()) cssPath += QStringLiteral(".css");
+    cssexport::SpriteResult res;
+    QString err;
+    if (!cssexport::exportSpriteSheet(*d, cssPath, d->curFrame, opts, &res, &err)) {
+        if (!qApp->property("lw_testing").toBool())
+            QMessageBox::warning(this, QStringLiteral("Export CSS Sprite Sheet"), QStringLiteral("Could not export sprite sheet:\n%1").arg(err));
+        return false;
+    }
+    m_lastDir = QFileInfo(cssPath).absolutePath();
+    statusBar()->showMessage(QStringLiteral("Exported CSS sprite sheet (%1 sprites, %2\u00D7%3) to %4")
+                                 .arg(res.entries.size()).arg(res.atlasSize.width()).arg(res.atlasSize.height()).arg(cssPath), 6000);
+    return true;
+}
+
+bool MainWindow::fileExportSocialShare() {
+    finishActiveTextEdit();
+    Document *d = currentDoc();
+    if (!d) return false;
+    QString base = d->filePath.isEmpty() ? d->title() : QFileInfo(d->filePath).completeBaseName();
+    brand::stripNativeExt(base);
+    SocialShareDialog dlg(QDir(m_lastDir.isEmpty() ? QDir::homePath() : m_lastDir).filePath(base + QStringLiteral("-og.png")), d->title(), this);
+    if (dlg.exec() != QDialog::Accepted) return false;
+    QString path = dlg.imagePath();
+    if (path.isEmpty()) return false;
+    const ExportOptions eo = dlg.exportOptions();
+    if (QFileInfo(path).suffix().isEmpty()) path += QLatin1Char('.') + ImageIO::extension(eo.format);
+    QString snippet, err;
+    if (!cssexport::exportSocialShareImage(*d, d->curFrame, path, dlg.targetWidth(), dlg.targetHeight(), eo, dlg.metaOptions(), &snippet, &err)) {
+        if (!qApp->property("lw_testing").toBool())
+            QMessageBox::warning(this, QStringLiteral("Export Social Share Image"), QStringLiteral("Could not export %1:\n%2").arg(path, err));
+        return false;
+    }
+    m_lastDir = QFileInfo(path).absolutePath();
+    statusBar()->showMessage(QStringLiteral("Exported social share image (%1\u00D7%2) to %3").arg(dlg.targetWidth()).arg(dlg.targetHeight()).arg(path), 6000);
+    if (!qApp->property("lw_testing").toBool()) {
+        auto *box = new QMessageBox(QMessageBox::Information, QStringLiteral("Export Social Share Image"),
+                                    QStringLiteral("Exported %1 (%2\u00D7%3).\n\nAdd these meta tags to your page's <head> (also saved alongside the image):")
+                                        .arg(path).arg(dlg.targetWidth()).arg(dlg.targetHeight()),
+                                    QMessageBox::Ok, this);
+        box->setObjectName(QStringLiteral("socialShareDone"));
+        box->setDetailedText(snippet);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->open();
+    }
+    return true;
+}
+
 void MainWindow::fileExportPreview(const QRect &area) {
+    finishActiveTextEdit();
     Document *d = currentDoc();
     if (!d) return;
     ExportDialog dlg(*d, this, area);
@@ -2544,6 +2700,7 @@ void MainWindow::fileExportPreview(const QRect &area) {
 
 
 void MainWindow::fileExportSelected() {
+    finishActiveTextEdit();
     Document *d = currentDoc();
     if (!d || d->selection.isEmpty()) return;
     QVector<VObject> objs;
@@ -2597,6 +2754,7 @@ void MainWindow::fileExportSelected() {
 }
 
 void MainWindow::fileExportSelectionArea() {
+    finishActiveTextEdit();
     Document *d = currentDoc();
     if (!d) return;
     const QRect r = d->pixelSelectionBounds() & QRect(0, 0, d->s.width, d->s.height);
@@ -2608,6 +2766,7 @@ void MainWindow::fileExportSelectionArea() {
 }
 
 void MainWindow::exportFrames() {
+    finishActiveTextEdit();
     Document *d = currentDoc();
     if (!d) return;
     QString dir = filedialogs::getExistingDirectory(this, QStringLiteral("Export Frames To"), m_lastDir);
@@ -2739,6 +2898,11 @@ void MainWindow::bitmapVia(bool cut) {
 }
 
 void MainWindow::editCopy(bool cut) {
+    if (auto *dv = currentView(); dv && dv->canvas()->isTextEditing()) {
+        if (cut) dv->canvas()->textEditCut();
+        else dv->canvas()->textEditCopy();
+        return;
+    }
     Document *d = currentDoc();
     if (!d) return;
     if (!d->pixelSelection.isEmpty()) {
@@ -2778,6 +2942,10 @@ void MainWindow::editCopy(bool cut) {
 }
 
 void MainWindow::editPaste(bool inPlace) {
+    if (auto *dv = currentView(); dv && dv->canvas()->isTextEditing()) {
+        dv->canvas()->textEditPaste();
+        return;
+    }
     Document *d = currentDoc();
     if (!d) return;
     const QMimeData *mime = QApplication::clipboard()->mimeData();
@@ -4230,6 +4398,24 @@ void MainWindow::makeSeamlessTile(double blendWidth) {
 void MainWindow::textStyle(int what) {
     Document *d = currentDoc();
     if (!d) return;
+    if (auto *dv = currentView(); dv && dv->canvas()->isTextEditing()) {
+        Canvas *c = dv->canvas();
+        const TextStyleSummary ts = c->textEditStyleSummary();
+        TextStylePatch patch;
+        switch (what) {
+        case 0: patch.setBold = true; patch.bold = !(ts.style.bold && !ts.mixedBold); c->applyTextEditStyle(QStringLiteral("Bold"), patch); return;
+        case 1: patch.setItalic = true; patch.italic = !(ts.style.italic && !ts.mixedItalic); c->applyTextEditStyle(QStringLiteral("Italic"), patch); return;
+        case 5: patch.setFontSize = true; patch.fontSize = qMin(2000.0, ts.style.fontSize + 2.0); c->applyTextEditStyle(QStringLiteral("Font Size"), patch); return;
+        case 6: patch.setFontSize = true; patch.fontSize = qMax(1.0, ts.style.fontSize - 2.0); c->applyTextEditStyle(QStringLiteral("Font Size"), patch); return;
+        case 2: case 3: case 4: c->applyTextEditParagraph(QStringLiteral("Text Align"), [what](VObject &o) { o.textAlign = what - 2; }); return;
+        case 7: c->applyTextEditParagraph(QStringLiteral("Align Justify"), [](VObject &o) { o.textAlign = 3; }); return;
+        case 8: c->applyTextEditParagraph(QStringLiteral("Horizontal Text"), [](VObject &o) { o.textOrientation = 0; }); return;
+        case 9: c->applyTextEditParagraph(QStringLiteral("Vertical Text"), [](VObject &o) { o.textOrientation = 1; }); return;
+        case 10: c->applyTextEditParagraph(QStringLiteral("Left to Right"), [](VObject &o) { o.textDirection = 0; }); return;
+        case 11: c->applyTextEditParagraph(QStringLiteral("Right to Left"), [](VObject &o) { o.textDirection = 1; }); return;
+        default: break;
+        }
+    }
     bool any = false;
     auto objs = d->selectedEditable();
     bool allBold = true, allItalic = true;
@@ -4237,11 +4423,11 @@ void MainWindow::textStyle(int what) {
     for (VObject *o : objs) {
         if (o->type != ObjType::Text) continue;
         switch (what) {
-        case 0: o->bold = !allBold; break;
-        case 1: o->italic = !allItalic; break;
+        case 0: { TextStylePatch p; p.setBold = true; p.bold = !allBold; textruns::applyWholeObjectProperty(*o, p); break; }
+        case 1: { TextStylePatch p; p.setItalic = true; p.italic = !allItalic; textruns::applyWholeObjectProperty(*o, p); break; }
         case 2: case 3: case 4: o->textAlign = what - 2; break;
-        case 5: o->fontSize = qMin(2000.0, o->fontSize + 2); break;
-        case 6: o->fontSize = qMax(1.0, o->fontSize - 2); break;
+        case 5: { TextStylePatch p; p.setFontSize = true; p.fontSize = qMin(2000.0, o->fontSize + 2); textruns::applyWholeObjectProperty(*o, p); break; }
+        case 6: { TextStylePatch p; p.setFontSize = true; p.fontSize = qMax(1.0, o->fontSize - 2); textruns::applyWholeObjectProperty(*o, p); break; }
         case 7: o->textAlign = 3; break;
         case 8: o->textOrientation = 0; break;
         case 9: o->textOrientation = 1; break;
@@ -4387,7 +4573,7 @@ QMenu *MainWindow::buildCanvasContextMenu(Document *d) {
     if (!sel.isEmpty()) {
         kind = bmp == sel.size() ? QStringLiteral("bitmap") : text == sel.size() ? QStringLiteral("text")
              : sel.size() > 1 ? QStringLiteral("multiple") : inst ? QStringLiteral("symbol") : QStringLiteral("vector");
-        for (const char *id : {"edit.cut", "edit.copy", "edit.paste", "edit.pasteattributes"}) add(menu, id);
+        for (const char *id : {"edit.cut", "edit.copy", "edit.copycss", "edit.paste", "edit.pasteattributes"}) add(menu, id);
         if (pixelSel && bmp) add(menu, "edit.copymerged");
         for (const char *id : {"edit.duplicate", "edit.clone", "edit.clear"}) add(menu, id);
         sep();

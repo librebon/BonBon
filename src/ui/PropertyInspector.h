@@ -19,6 +19,7 @@ class QListWidget;
 class QToolButton;
 class QPushButton;
 class ColorButton;
+class Canvas;
 
 // Context-sensitive Property Inspector, docked at the bottom like Fireworks.
 class PropertyInspector : public QWidget {
@@ -26,6 +27,8 @@ class PropertyInspector : public QWidget {
 public:
     explicit PropertyInspector(QWidget *parent = nullptr);
     void setDocument(Document *doc);
+    void setCanvas(Canvas *canvas);
+    Canvas *canvas() const;
     void refresh();
     // Coalesce the document signals that fire together (a history merge emits
     // historyChanged and structureChanged) into one refresh on the next event-loop turn.
@@ -59,6 +62,8 @@ private:
     template <class F> void applyToSelection(const QString &label, F f);
 
     QPointer<Document> m_doc;
+    QPointer<Canvas> m_canvas;
+    bool isEditingTextObject(const VObject *o = nullptr) const;
     bool m_updating = false;
     bool m_refreshQueued = false;
     QStackedWidget *m_stack;

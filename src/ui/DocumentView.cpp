@@ -15,7 +15,6 @@
 #include "Canvas.h"
 #include <QElapsedTimer>
 #include <QKeyEvent>
-#include <QGridLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSet>

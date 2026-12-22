@@ -1,9 +1,12 @@
 #pragma once
 #include "AppState.h"
 #include "core/Document.h"
+#include "core/TextRuns.h"
+#include <QElapsedTimer>
+#include <functional>
+#include <limits>
 #include <QHash>
 #include <QTimer>
-#include <QElapsedTimer>
 #include <QPainterPath>
 #include "core/Retouch.h"
 #include "core/FxExtra.h"
@@ -74,6 +77,21 @@ public:
     void cancelPen();
     void nudge(QPointF d);
     void editText(VObject *o);
+    // Fireworks-style in-place text editing
+    bool isTextEditing() const { return m_textEdit.active; }
+    quint64 textEditObjectId() const { return m_textEdit.active ? m_textEdit.objId : 0; }
+    int textEditSelStart() const { return m_textEdit.active ? qMin(m_textEdit.anchor, m_textEdit.cursor) : 0; }
+    int textEditSelEnd() const { return m_textEdit.active ? qMax(m_textEdit.anchor, m_textEdit.cursor) : 0; }
+    bool caretTimerActive() const;
+    void beginTextEdit(VObject *o, int cursorPos = -1, bool selectAll = false, bool isNew = false);
+    void finishTextEdit(bool cancelEmpty = true);
+    void setTextEditSelection(int anchor, int cursor);
+    void textEditCopy();
+    void textEditCut();
+    void textEditPaste();
+    TextStyleSummary textEditStyleSummary() const;
+    bool applyTextEditStyle(const QString &label, const TextStylePatch &patch);
+    bool applyTextEditParagraph(const QString &label, const std::function<void(VObject &)> &fn);
     const QImage &renderedFrame();
     // Document frame with the mid-stroke live layer composited (tests / sampling).
     // Does not mutate the document cache; paintEvent still blits the live layer itself.
@@ -119,6 +137,7 @@ signals:
     void editSymbolRequested(quint64 symbolId);
     // right click: the object under the pointer is selected first (MainWindow shows the menu)
     void contextMenuRequested(QPoint globalPos);
+    void textEditStateChanged();
 
 protected:
     void paintEvent(QPaintEvent *) override;
@@ -179,7 +198,7 @@ public:
     static double snapAngle(double degrees, double step = 15.0);
 
 private:
-    enum class Drag { None, Guide, Pan, Move, Resize, RubberBand, Create, Paint, PixelRect, Lasso, Crop, CropMove, Area, AreaMove, AreaHandle, PointEdit, ZoomRect, PenHandle, HandleEdit, Knife, Sculpt, Scrub, GradHandle, GradTool, SelMove, Transform, ShapeHandle, ContentAware, VectorPath, RedrawPath };
+    enum class Drag { None, Guide, Pan, Move, Resize, RubberBand, Create, Paint, PixelRect, Lasso, Crop, CropMove, Area, AreaMove, AreaHandle, PointEdit, ZoomRect, PenHandle, HandleEdit, Knife, Sculpt, Scrub, GradHandle, GradTool, SelMove, Transform, ShapeHandle, ContentAware, VectorPath, RedrawPath, TextBox };
     Tool effectiveTool() const;
     quint64 hitObject(const QPointF &docPt, bool editableOnly) const;
     // Top-first stack of objects under a point (used by Select Behind).
@@ -496,4 +515,49 @@ public:
     int selectionOutlineBuilds() const { return m_selOutlineBuilds; }   // tests
 private:
     int m_selOutlineBuilds = 0;
+
+    // In-place text editing state (caret timer runs ONLY while active -> 0% idle CPU)
+    struct TextEditState {
+        bool active = false;
+        quint64 objId = 0;
+        bool isNew = false;
+        int cursor = 0;
+        int anchor = 0;
+        bool hasTypingStyle = false;
+        TextCharStyle typingStyle;
+        double preferredX = std::numeric_limits<double>::quiet_NaN();
+        bool caretVisible = true;
+        bool mouseSelecting = false;
+        bool resizingWidth = false;
+        int clickSelectMode = 0;    // 0 = char, 1 = word, 2 = line
+        int clickAnchorStart = 0;
+        int clickAnchorEnd = 0;
+        QPointF dragStartDoc;
+        double origWidth = 0;
+        bool origFixedWidth = false;
+        bool mergeOpen = false;
+        bool committing = false;
+        mutable bool layoutValid = false;
+        mutable textlayout::Layout cachedLayout;
+    } m_textEdit;
+    QTimer *m_caretTimer = nullptr;
+    QElapsedTimer m_tripleClickTimer;
+    int m_clickCount = 0;
+    QPointF m_lastClickPos;
+    const textlayout::Layout &textEditLayout(const VObject &o) const;
+    void editTextDialog(VObject *o, bool isNew = false);
+    void drawTextEditOverlay(QPainter &p, const QTransform &viewT) const;
+    QPointF textEditDocToLocal(const VObject &o, const QPointF &docPt) const;
+    QRectF textEditRightHandleView(const VObject &o) const;
+    bool textEditMousePress(QMouseEvent *e, const QPointF &docPt);
+    bool textEditMouseMove(QMouseEvent *e, const QPointF &docPt);
+    bool textEditMouseRelease(QMouseEvent *e, const QPointF &docPt);
+    bool textEditMouseDoubleClick(QMouseEvent *e, const QPointF &docPt);
+    bool textEditKeyPress(QKeyEvent *e);
+    void textEditCommitEdit(const QString &label, bool merge = false);
+    void textEditEndMerge();
+    void textEditResetBlink();
+    static void textEditWordBounds(const QString &text, int pos, int &start, int &end);
+    static int textEditPrevWord(const QString &text, int pos);
+    static int textEditNextWord(const QString &text, int pos);
 };

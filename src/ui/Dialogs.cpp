@@ -16,7 +16,6 @@
 #include "core/Effects.h"
 #include <QMouseEvent>
 #include <QHBoxLayout>
-#include <QFileDialog>
 #include <QLineEdit>
 #include <QTabWidget>
 #include "DocumentView.h"
@@ -61,11 +60,9 @@
 #include <QClipboard>
 #include <QMimeData>
 #include <QGuiApplication>
-#include <QFutureWatcher>
 #include <QLocale>
 #include <QtConcurrent/QtConcurrentRun>
 #include <QPainterPath>
-#include <cmath>
 #include <QVBoxLayout>
 #include <QScreen>
 #include "ColorPicker.h"
@@ -148,6 +145,7 @@ void ColorButton::endPreview() {
 
 void ColorButton::setColor(const QColor &c) {
     m_color = c;
+    m_mixed = false;
     setToolTip(c.alpha() == 0 && m_transparentChoice ? QStringLiteral("Transparent") : c.name(QColor::HexArgb).toUpper());
     update();
 }
@@ -164,7 +162,16 @@ void ColorButton::paintEvent(QPaintEvent *) {
     for (int y = sw.top(); y <= sw.bottom(); y += 4)
         for (int x = sw.left(); x <= sw.right(); x += 4)
             p.fillRect(QRect(x, y, 4, 4).intersected(sw), ((x - sw.left()) / 4 + (y - sw.top()) / 4) % 2 ? QColor(0xCC, 0xCC, 0xCC) : QColor(Qt::white));
-    if (m_none || (m_transparentChoice && m_color.alpha() == 0)) {
+    if (m_mixed) {
+        p.fillRect(sw, QColor(0xE8, 0xE8, 0xE8));
+        QPolygon tri;
+        tri << sw.topRight() << sw.bottomRight() << sw.bottomLeft();
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x70, 0x70, 0x70));
+        p.drawPolygon(tri);
+        p.setPen(QColor(0x20, 0x20, 0x20));
+        p.drawText(sw, Qt::AlignCenter, QStringLiteral("?"));
+    } else if (m_none || (m_transparentChoice && m_color.alpha() == 0)) {
         p.fillRect(sw, Qt::white);
         p.setPen(QPen(QColor(0xD0, 0x20, 0x20), 2));
         p.drawLine(sw.bottomLeft(), sw.topRight());
@@ -1251,6 +1258,12 @@ NewDocumentDialog::NewDocumentDialog(QWidget *parent, bool readClipboard) : QDia
         sb->setKeyboardTracking(false);
         return sb;
     };
+    m_preset = new QComboBox;
+    m_preset->setObjectName(QStringLiteral("newDocPreset"));
+    m_preset->addItem(QStringLiteral("Custom"));
+    for (const cssexport::SocialPreset &sp : cssexport::socialPresets())
+        m_preset->addItem(QStringLiteral("%1 (%2\u00D7%3)").arg(QString::fromLatin1(sp.name)).arg(sp.width).arg(sp.height));
+    f->addRow(QStringLiteral("Preset:"), m_preset);
     m_w = spin(QStringLiteral("newWidth"));
     m_h = spin(QStringLiteral("newHeight"));
     m_units = new QComboBox;
@@ -1297,6 +1310,18 @@ NewDocumentDialog::NewDocumentDialog(QWidget *parent, bool readClipboard) : QDia
     connect(m_res, &QDoubleSpinBox::valueChanged, this, [this] { resolutionEdited(); });
     connect(m_units, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
     connect(m_resUnits, &QComboBox::currentIndexChanged, this, [this] { refresh(); });
+    connect(m_preset, &QComboBox::currentIndexChanged, this, [this](int idx) {
+        if (m_updating || idx <= 0) return;
+        const auto &presets = cssexport::socialPresets();
+        if (idx - 1 >= presets.size()) return;
+        const auto &sp = presets[idx - 1];
+        m_pxW = sp.width;
+        m_pxH = sp.height;
+        m_sizeEdited = true;
+        m_fromClipboard = false;
+        m_note->hide();
+        refresh();
+    });
     if (m_read) {
         // Wayland only hands the clipboard to a focused window, and X11 may answer late: read it once
         // shown, and again whenever it changes while the dialog is open.
@@ -2932,12 +2957,32 @@ HtmlExportDialog::HtmlExportDialog(const QString &suggestedPath, QWidget *parent
     f->addRow(QStringLiteral("HTML file:"), row);
     m_layout = new QComboBox;
     m_layout->setObjectName(QStringLiteral("htmlLayout"));
-    m_layout->addItems({QStringLiteral("Table"), QStringLiteral("CSS (absolute positioning)")});
+    m_layout->addItems({QStringLiteral("Table"), QStringLiteral("CSS (absolute positioning)"), QStringLiteral("CSS Grid (modern)")});
     f->addRow(QStringLiteral("Layout:"), m_layout);
     m_images = new QLineEdit(QStringLiteral("images"));
     m_images->setObjectName(QStringLiteral("htmlImagesDir"));
     m_images->setPlaceholderText(QStringLiteral("(same folder as the HTML file)"));
     f->addRow(QStringLiteral("Put images in subfolder:"), m_images);
+    m_lazyLoad = new QCheckBox(QStringLiteral("Lazy-load images (loading=\"lazy\")"));
+    m_lazyLoad->setObjectName(QStringLiteral("htmlLazyLoad"));
+    f->addRow(QString(), m_lazyLoad);
+    auto *retinaRow = new QHBoxLayout;
+    m_retina2x = new QCheckBox(QStringLiteral("@2x"));
+    m_retina2x->setObjectName(QStringLiteral("htmlRetina2x"));
+    m_retina3x = new QCheckBox(QStringLiteral("@3x"));
+    m_retina3x->setObjectName(QStringLiteral("htmlRetina3x"));
+    m_avifFallback = new QCheckBox(QStringLiteral("AVIF + auto fallback (<picture>)"));
+    m_avifFallback->setObjectName(QStringLiteral("htmlAvifFallback"));
+    m_avifFallback->setEnabled(ImageIO::available(Fmt::AVIF));
+    retinaRow->addWidget(m_retina2x);
+    retinaRow->addWidget(m_retina3x);
+    retinaRow->addWidget(m_avifFallback);
+    retinaRow->addStretch();
+    f->addRow(QStringLiteral("Image sets:"), retinaRow);
+    m_breakpoints = new QLineEdit;
+    m_breakpoints->setObjectName(QStringLiteral("htmlBreakpoints"));
+    m_breakpoints->setPlaceholderText(QStringLiteral("e.g. 480, 768, 1200, 1920 (optional)"));
+    f->addRow(QStringLiteral("Responsive breakpoints:"), m_breakpoints);
     auto *note = new QLabel(QStringLiteral("Slices become separate images (each with its own export settings); the rest of the "
                                            "canvas is sliced automatically. Hotspots become image maps."));
     note->setWordWrap(true);
@@ -2957,9 +3002,185 @@ QString HtmlExportDialog::path() const { return m_path->text().trimmed(); }
 
 html::Options HtmlExportDialog::options() const {
     html::Options o;
-    o.layout = m_layout->currentIndex() == 1 ? html::Layout::Css : html::Layout::Table;
+    const int idx = m_layout->currentIndex();
+    o.layout = idx == 2 ? html::Layout::Grid : (idx == 1 ? html::Layout::Css : html::Layout::Table);
     o.imagesDir = m_images->text().trimmed();
+    o.lazyLoad = m_lazyLoad->isChecked();
+    o.retina2x = m_retina2x->isChecked();
+    o.retina3x = m_retina3x->isChecked();
+    o.avifWithFallback = m_avifFallback->isChecked();
+    const QStringList parts = m_breakpoints->text().split(QRegularExpression(QStringLiteral("[,;\\s]+")), Qt::SkipEmptyParts);
+    for (const QString &p : parts) {
+        bool ok = false;
+        const int v = p.toInt(&ok);
+        if (ok && v > 0) o.breakpoints << v;
+    }
     return o;
+}
+
+SpriteSheetDialog::SpriteSheetDialog(const QString &suggestedCssPath, QWidget *parent) : QDialog(parent) {
+    setWindowTitle(QStringLiteral("Export CSS Sprite Sheet"));
+    setObjectName(QStringLiteral("SpriteSheetDialog"));
+    auto *f = new QFormLayout(this);
+    m_path = new QLineEdit(suggestedCssPath);
+    m_path->setObjectName(QStringLiteral("spriteCssPath"));
+    m_path->setMinimumWidth(260);
+    auto *browse = new QPushButton(QStringLiteral("Browse\u2026"));
+    auto *pr = new QHBoxLayout;
+    pr->addWidget(m_path, 1);
+    pr->addWidget(browse);
+    f->addRow(QStringLiteral("CSS file:"), pr);
+
+    m_format = new QComboBox;
+    m_format->setObjectName(QStringLiteral("spriteFormat"));
+    for (Fmt fm : {Fmt::PNG, Fmt::WEBP, Fmt::AVIF, Fmt::JPEG})
+        if (ImageIO::available(fm)) m_format->addItem(ImageIO::formatName(fm), int(fm));
+    f->addRow(QStringLiteral("Atlas format:"), m_format);
+
+    auto *padSpin = new PopupSliderField;
+    padSpin->setObjectName(QStringLiteral("spritePadding"));
+    padSpin->setRange(0, 32);
+    padSpin->setValue(2);
+    padSpin->setSuffix(QStringLiteral(" px"));
+    m_padding = padSpin;
+    f->addRow(QStringLiteral("Padding:"), m_padding);
+
+    auto *qSpin = new PopupSliderField;
+    qSpin->setObjectName(QStringLiteral("spriteQuality"));
+    qSpin->setRange(1, 100);
+    qSpin->setValue(85);
+    m_quality = qSpin;
+    f->addRow(QStringLiteral("Quality:"), m_quality);
+
+    m_prefix = new QLineEdit(QStringLiteral("sprite-"));
+    m_prefix->setObjectName(QStringLiteral("spritePrefix"));
+    f->addRow(QStringLiteral("CSS class prefix:"), m_prefix);
+
+    m_retina2x = new QCheckBox(QStringLiteral("Generate @2x retina sprite sheet"));
+    m_retina2x->setObjectName(QStringLiteral("spriteRetina2x"));
+    f->addRow(QString(), m_retina2x);
+
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Export"));
+    f->addRow(bb);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        QString p = filedialogs::getSaveFileName(this, QStringLiteral("Export CSS Sprite Sheet"), m_path->text(), QStringLiteral("CSS (*.css)"));
+        if (!p.isEmpty()) m_path->setText(p);
+    });
+}
+
+QString SpriteSheetDialog::cssPath() const { return m_path->text().trimmed(); }
+
+cssexport::SpriteOptions SpriteSheetDialog::options() const {
+    cssexport::SpriteOptions o;
+    o.format = Fmt(m_format->currentData().toInt());
+    o.padding = m_padding->value();
+    o.quality = m_quality->value();
+    o.classPrefix = m_prefix->text().trimmed();
+    if (o.classPrefix.isEmpty()) o.classPrefix = QStringLiteral("sprite-");
+    o.retina2x = m_retina2x->isChecked();
+    return o;
+}
+
+SocialShareDialog::SocialShareDialog(const QString &suggestedImgPath, const QString &defaultTitle, QWidget *parent) : QDialog(parent) {
+    setWindowTitle(QStringLiteral("Export Social Share Image"));
+    setObjectName(QStringLiteral("SocialShareDialog"));
+    auto *f = new QFormLayout(this);
+
+    m_preset = new QComboBox;
+    m_preset->setObjectName(QStringLiteral("socialPreset"));
+    for (const cssexport::SocialPreset &sp : cssexport::socialPresets())
+        m_preset->addItem(QStringLiteral("%1 (%2\u00D7%3)").arg(QString::fromLatin1(sp.name)).arg(sp.width).arg(sp.height));
+    f->addRow(QStringLiteral("Preset:"), m_preset);
+
+    m_path = new QLineEdit(suggestedImgPath);
+    m_path->setObjectName(QStringLiteral("socialPath"));
+    m_path->setMinimumWidth(260);
+    auto *browse = new QPushButton(QStringLiteral("Browse\u2026"));
+    auto *pr = new QHBoxLayout;
+    pr->addWidget(m_path, 1);
+    pr->addWidget(browse);
+    f->addRow(QStringLiteral("Image file:"), pr);
+
+    m_format = new QComboBox;
+    m_format->setObjectName(QStringLiteral("socialFormat"));
+    for (Fmt fm : {Fmt::PNG, Fmt::JPEG, Fmt::WEBP, Fmt::AVIF})
+        if (ImageIO::available(fm)) m_format->addItem(ImageIO::formatName(fm), int(fm));
+    f->addRow(QStringLiteral("Format:"), m_format);
+
+    auto *qSpin = new PopupSliderField;
+    qSpin->setObjectName(QStringLiteral("socialQuality"));
+    qSpin->setRange(1, 100);
+    qSpin->setValue(85);
+    m_quality = qSpin;
+    f->addRow(QStringLiteral("Quality:"), m_quality);
+
+    m_title = new QLineEdit(defaultTitle);
+    m_title->setObjectName(QStringLiteral("socialTitle"));
+    f->addRow(QStringLiteral("og:title:"), m_title);
+
+    m_desc = new QLineEdit;
+    m_desc->setObjectName(QStringLiteral("socialDescription"));
+    m_desc->setPlaceholderText(QStringLiteral("Short summary for Open Graph / Twitter Card"));
+    f->addRow(QStringLiteral("og:description:"), m_desc);
+
+    m_imageUrl = new QLineEdit;
+    m_imageUrl->setObjectName(QStringLiteral("socialImageUrl"));
+    m_imageUrl->setPlaceholderText(QStringLiteral("https://example.com/og-image.png (optional)"));
+    f->addRow(QStringLiteral("og:image URL:"), m_imageUrl);
+
+    m_pageUrl = new QLineEdit;
+    m_pageUrl->setObjectName(QStringLiteral("socialPageUrl"));
+    m_pageUrl->setPlaceholderText(QStringLiteral("https://example.com/ (optional)"));
+    f->addRow(QStringLiteral("og:url:"), m_pageUrl);
+
+    auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    bb->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Export"));
+    f->addRow(bb);
+    connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        QString p = filedialogs::getSaveFileName(this, QStringLiteral("Export Social Share Image"), m_path->text(),
+                                                QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.avif)"));
+        if (!p.isEmpty()) m_path->setText(p);
+    });
+}
+
+QString SocialShareDialog::imagePath() const { return m_path->text().trimmed(); }
+
+int SocialShareDialog::targetWidth() const {
+    const auto &presets = cssexport::socialPresets();
+    const int i = qBound(0, m_preset->currentIndex(), int(presets.size()) - 1);
+    return presets[i].width;
+}
+
+int SocialShareDialog::targetHeight() const {
+    const auto &presets = cssexport::socialPresets();
+    const int i = qBound(0, m_preset->currentIndex(), int(presets.size()) - 1);
+    return presets[i].height;
+}
+
+ExportOptions SocialShareDialog::exportOptions() const {
+    ExportOptions eo;
+    eo.format = Fmt(m_format->currentData().toInt());
+    eo.quality = m_quality->value();
+    return eo;
+}
+
+cssexport::SocialMetaOptions SocialShareDialog::metaOptions() const {
+    const auto &presets = cssexport::socialPresets();
+    const int i = qBound(0, m_preset->currentIndex(), int(presets.size()) - 1);
+    cssexport::SocialMetaOptions m;
+    m.title = m_title->text().trimmed();
+    m.description = m_desc->text().trimmed();
+    m.imageUrl = m_imageUrl->text().trimmed();
+    m.pageUrl = m_pageUrl->text().trimmed();
+    m.twitterCard = QString::fromLatin1(presets[i].twitterCard);
+    m.width = presets[i].width;
+    m.height = presets[i].height;
+    return m;
 }
 
 EditGridDialog::EditGridDialog(Document *doc, QWidget *parent) : QDialog(parent), m_doc(doc), m_orig(doc->grid) {

@@ -1,6 +1,7 @@
 #include "Brand.h"
 #include "PixelScale.h"
 #include "Document.h"
+#include "TextRuns.h"
 #include "PixelEdit.h"
 #include "io/Codecs.h"
 #include "CorePrefs.h"
@@ -776,6 +777,7 @@ void Document::deleteFrame(int index) {
 void Document::setCurrentFrame(int f) {
     f = qBound(0, f, s.frames.size() - 1);
     if (f == curFrame) return;
+    emit aboutToChangeFrame();
     syncShared();
     curFrame = f;
     selection.clear();
@@ -868,7 +870,7 @@ void Document::scaleImage(int w, int h, int resample) {
             nb = QRectF(l, t, qMax(1, qRound(nb.right()) - l), qMax(1, qRound(nb.bottom()) - t));
         }
         o.setBounds(nb);
-        if (o.type == ObjType::Text) o.fontSize *= qMin(sx, sy);
+        if (o.type == ObjType::Text) textruns::scaleFontSizes(o, qMin(sx, sy));
         if (o.type == ObjType::Bitmap && !o.image.isNull()) {
             QSize ns(qMax(1, qRound(o.image.width() * sx)), qMax(1, qRound(o.image.height() * sy)));
             if (!o.hasXform() && QSizeF(o.image.size()) == b.size()) ns = nb.size().toSize();

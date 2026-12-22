@@ -1,6 +1,8 @@
 // Headless UI smoke test: drives the real MainWindow with synthetic mouse and
 // keyboard input. Run with QT_QPA_PLATFORM=offscreen (ctest sets this).
 #include "core/Document.h"
+#include "core/FindReplace.h"
+#include "core/Styles.h"
 #include "io/ImageIO.h"
 #include "io/LwdFormat.h"
 #include "core/Transform.h"
@@ -298,9 +300,11 @@ private slots:
         QCOMPARE(lastObject(d)->type, ObjType::Line);
 
         appState().setTool(Tool::Text);
-        autoAnswer(QStringLiteral("Hello Libreworks"));
         click(c, {50, 250});
-        QTest::qWait(150);
+        QVERIFY(c->isTextEditing());
+        QTest::keyClicks(c, QStringLiteral("Hello Libreworks"));
+        QTest::keyClick(c, Qt::Key_Escape);
+        QVERIFY(!c->isTextEditing());
         QCOMPARE(lastObject(d)->type, ObjType::Text);
         QCOMPARE(lastObject(d)->text, QStringLiteral("Hello Libreworks"));
         QCOMPARE(countObjects(d), n + 4);
@@ -1383,9 +1387,11 @@ private slots:
         Canvas *tc = v->canvas();
         QTest::qWait(30);
         appState().setTool(Tool::Text);
-        autoAnswer(QStringLiteral("Anti-alias AaGg"));
         click(tc, {10, 20});
-        QTest::qWait(150);
+        QVERIFY(tc->isTextEditing());
+        QTest::keyClicks(tc, QStringLiteral("Anti-alias AaGg"));
+        QTest::keyClick(tc, Qt::Key_Escape);
+        QVERIFY(!tc->isTextEditing());
         QCOMPARE(lastObject(td)->type, ObjType::Text);
         appState().setTool(Tool::Pointer);
         td->selectOnly(lastObject(td)->id);
@@ -3702,7 +3708,7 @@ private slots:
             sendMouse(cv, QEvent::MouseButtonRelease, vp, Qt::LeftButton, Qt::NoButton, m);
             QCoreApplication::processEvents();
         };
-        const quint64 pid = addPath(QPolygonF({{50, 50}, {150, 50}, {150, 150}, {50, 150}}), true);
+        const quint64 pid = addPath(QPolygonF({QPointF(50, 50), QPointF(150, 50), QPointF(150, 150), QPointF(50, 150)}), true);
         pd->commit(QStringLiteral("path"));
         pd->clearSelection();
         appState().setTool(Tool::Subselect);
@@ -3868,8 +3874,8 @@ private slots:
         pd->undo();   // ungrouped again
 
         // 8) Join two open paths: one path through their nearest ends; Close / Open Path
-        const quint64 a1 = addPath(QPolygonF({{20, 180}, {80, 170}}), false);
-        const quint64 a2 = addPath(QPolygonF({{140, 185}, {80, 170}}), false);
+        const quint64 a1 = addPath(QPolygonF({QPointF(20, 180), QPointF(80, 170)}), false);
+        const quint64 a2 = addPath(QPolygonF({QPointF(140, 185), QPointF(80, 170)}), false);
         pd->commit(QStringLiteral("open paths"));
         pd->setSelection({a1, a2});
         w->action(QStringLiteral("path.join"))->trigger();
@@ -9291,6 +9297,409 @@ private slots:
         sm.apply(w);
         if (QWidget *penBtn = w->findChild<QWidget *>(QStringLiteral("tool_Pen")))
             QVERIFY2(!penBtn->toolTip().contains(QStringLiteral("(F9)")), qPrintable(penBtn->toolTip()));
+    }
+
+    void inPlaceRichTextEditing() {
+        DocumentView *v = w->addDocument(Document::createNew(420, 140, Qt::white));
+        Document *td = v->doc();
+        Canvas *tc = v->canvas();
+        tc->setZoom(1.0);
+        QCoreApplication::processEvents();
+
+        // 1. Clicking empty canvas with Text tool enters in-place editing (no modal dialog)
+        appState().setTool(Tool::Text);
+        appState().fontSize = 28;
+        appState().textColor = QColor(0x10, 0x10, 0x10);
+        click(tc, {20, 20});
+        QVERIFY(tc->isTextEditing());
+        QVERIFY(tc->caretTimerActive());
+        const quint64 txId = tc->textEditObjectId();
+        auto tx = [&]() -> VObject * { return td->find(txId); };
+
+        // Typing characters including tool shortcut letters (V, T, B, R) stays in text edit mode
+        QTest::keyClicks(tc, QStringLiteral("Very Red Blue"));
+        QCoreApplication::processEvents();
+        QVERIFY(tc->isTextEditing());
+        QCOMPARE(appState().tool(), Tool::Text);
+        QVERIFY(tx());
+        QCOMPARE(tx()->text, QStringLiteral("Very Red Blue"));
+
+        // 2. Partial-selection styling via Property Inspector (staying in edit mode!)
+        auto *pi = w->findChild<PropertyInspector *>();
+        QVERIFY(pi);
+        ColorButton *fillBtn = nullptr;
+        for (ColorButton *cb : pi->findChildren<ColorButton *>()) {
+            if (cb->isVisibleTo(pi)) { fillBtn = cb; break; }
+        }
+        auto *fontSize = pi->findChild<QDoubleSpinBox *>(QStringLiteral("fontSize"));
+        QToolButton *boldBtn = nullptr, *italicBtn = nullptr;
+        for (QToolButton *tb : pi->findChildren<QToolButton *>()) {
+            if (tb->text() == QLatin1String("B") && tb->isCheckable() && tb->isVisibleTo(pi)) boldBtn = tb;
+            if (tb->text() == QLatin1String("I") && tb->isCheckable() && tb->isVisibleTo(pi)) italicBtn = tb;
+        }
+        auto *underBtn = pi->findChild<QToolButton *>(QStringLiteral("textUnderline"));
+        QVERIFY(fillBtn && fontSize && boldBtn && italicBtn && underBtn);
+
+        // Select "Red" [5, 8) -> Red color, Bold, 36 px
+        tc->setTextEditSelection(5, 8);
+        QCoreApplication::processEvents();
+        emit fillBtn->colorPicked(QColor(0xFF, 0x00, 0x00));
+        boldBtn->click();
+        fontSize->setValue(36);
+        QCoreApplication::processEvents();
+        QVERIFY(tc->isTextEditing());
+        QCOMPARE(textruns::styleAt(*tx(), 5).color, QColor(0xFF, 0x00, 0x00));
+        QVERIFY(textruns::styleAt(*tx(), 5).bold);
+        QCOMPARE(textruns::styleAt(*tx(), 5).fontSize, 36.0);
+        // Earlier word "Very" stays untouched
+        QCOMPARE(textruns::styleAt(*tx(), 0).color, QColor(0x10, 0x10, 0x10));
+        QVERIFY(!textruns::styleAt(*tx(), 0).bold);
+
+        // Select "Blue" [9, 13) -> Blue color, Italic, Underline, 20 px
+        tc->setTextEditSelection(9, 13);
+        QCoreApplication::processEvents();
+        emit fillBtn->colorPicked(QColor(0x00, 0x00, 0xFF));
+        italicBtn->click();
+        underBtn->click();
+        fontSize->setValue(20);
+        QCoreApplication::processEvents();
+        QVERIFY(tc->isTextEditing());
+        QCOMPARE(textruns::styleAt(*tx(), 9).color, QColor(0x00, 0x00, 0xFF));
+        QVERIFY(textruns::styleAt(*tx(), 9).italic);
+        QVERIFY(textruns::styleAt(*tx(), 9).underline);
+        QCOMPARE(textruns::styleAt(*tx(), 9).fontSize, 20.0);
+
+        // 3. Mixed-state readout across "Red Blue" [5, 13)
+        tc->setTextEditSelection(5, 13);
+        QCoreApplication::processEvents();
+        QVERIFY(fillBtn->isMixed());
+        QVERIFY(fontSize->property("lwMixed").toBool());
+        QVERIFY(boldBtn->property("lwMixed").toBool());
+        QVERIFY(italicBtn->property("lwMixed").toBool());
+        // Applying underline across mixed selection must NOT clobber distinct Red/Blue colours
+        QTest::keyClick(tc, Qt::Key_U, Qt::ControlModifier);
+        QCoreApplication::processEvents();
+        QCOMPARE(textruns::styleAt(*tx(), 5).color, QColor(0xFF, 0x00, 0x00));
+        QCOMPARE(textruns::styleAt(*tx(), 9).color, QColor(0x00, 0x00, 0xFF));
+
+        // 4. Rendered pixels show distinct red AND blue ink in the same text object
+        const QImage img = td->render(0).convertToFormat(QImage::Format_ARGB32);
+        int redPx = 0, bluePx = 0;
+        for (int y = 0; y < img.height(); ++y) {
+            for (int x = 0; x < img.width(); ++x) {
+                const QRgb px = img.pixel(x, y);
+                if (qRed(px) > 180 && qGreen(px) < 80 && qBlue(px) < 80) ++redPx;
+                if (qBlue(px) > 180 && qRed(px) < 80 && qGreen(px) < 80) ++bluePx;
+            }
+        }
+        QVERIFY2(redPx > 20, qPrintable(QStringLiteral("Expected red pixels, got %1").arg(redPx)));
+        QVERIFY2(bluePx > 20, qPrintable(QStringLiteral("Expected blue pixels, got %1").arg(bluePx)));
+
+        // 5. Caret typing style: empty selection at end -> pick green -> type " Go"
+        tc->setTextEditSelection(tx()->text.size(), tx()->text.size());
+        QCoreApplication::processEvents();
+        emit fillBtn->colorPicked(QColor(0x00, 0xAA, 0x00));
+        QTest::keyClicks(tc, QStringLiteral(" Go"));
+        QCoreApplication::processEvents();
+        QCOMPARE(tx()->text, QStringLiteral("Very Red Blue Go"));
+        QCOMPARE(textruns::styleAt(*tx(), 14).color, QColor(0x00, 0xAA, 0x00));
+        QCOMPARE(textruns::styleAt(*tx(), 5).color, QColor(0xFF, 0x00, 0x00));
+
+        // 6. Keyboard navigation, Backspace, Enter, Ctrl+A, Undo/Redo, Esc exit
+        QTest::keyClick(tc, Qt::Key_Backspace);
+        QCOMPARE(tx()->text, QStringLiteral("Very Red Blue G"));
+        QTest::keyClick(tc, Qt::Key_Return);
+        QTest::keyClicks(tc, QStringLiteral("Line2"));
+        QCOMPARE(tx()->text, QStringLiteral("Very Red Blue G\nLine2"));
+        QTest::keyClick(tc, Qt::Key_A, Qt::ControlModifier);
+        QCOMPARE(tc->textEditSelStart(), 0);
+        QCOMPARE(tc->textEditSelEnd(), tx()->text.size());
+        QTest::keyClick(tc, Qt::Key_Z, Qt::ControlModifier);
+        QVERIFY(tx()->text.size() < 21);
+        QTest::keyClick(tc, Qt::Key_Y, Qt::ControlModifier);
+        QCOMPARE(tx()->text, QStringLiteral("Very Red Blue G\nLine2"));
+
+        // 6b. Real mouse-drag selection inside the text area (L->R and R->L) + styling drag-selected range
+        {
+            const textlayout::Layout lay = textlayout::build(*tx());
+            const QRectF cStart = lay.caretRect(*tx(), 5); // start of "Red"
+            const QRectF cEnd = lay.caretRect(*tx(), 8);   // end of "Red"
+            const QPoint pStart = tc->toView(QPointF(cStart.left(), cStart.center().y())).toPoint();
+            const QPoint pEnd = tc->toView(QPointF(cEnd.left(), cEnd.center().y())).toPoint();
+            auto dragText = [&](const QPoint &from, const QPoint &to) {
+                QTest::mousePress(tc, Qt::LeftButton, Qt::NoModifier, from);
+                for (int step = 1; step <= 6; ++step) {
+                    const QPoint pt = from + (to - from) * step / 6;
+                    QMouseEvent mv(QEvent::MouseMove, QPointF(pt), tc->mapToGlobal(pt), Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                    QApplication::sendEvent(tc, &mv);
+                }
+                QTest::mouseRelease(tc, Qt::LeftButton, Qt::NoModifier, to);
+                QCoreApplication::processEvents();
+            };
+            // Left-to-right drag over "Red"
+            dragText(pStart, pEnd);
+            QCOMPARE(tx()->text.mid(tc->textEditSelStart(), tc->textEditSelEnd() - tc->textEditSelStart()), QStringLiteral("Red"));
+            // Apply colour + bold to drag-selected range
+            emit fillBtn->colorPicked(QColor(0xDD, 0x00, 0xDD));
+            QTest::keyClick(tc, Qt::Key_B, Qt::ControlModifier);
+            QCoreApplication::processEvents();
+            QCOMPARE(textruns::styleAt(*tx(), 5).color, QColor(0xDD, 0x00, 0xDD));
+            // Right-to-left drag over "Blue" [9, 13)
+            const textlayout::Layout lay2 = textlayout::build(*tx());
+            const QRectF bStart = lay2.caretRect(*tx(), 9);
+            const QRectF bEnd = lay2.caretRect(*tx(), 13);
+            const QPoint pbStart = tc->toView(QPointF(bStart.left(), bStart.center().y())).toPoint();
+            const QPoint pbEnd = tc->toView(QPointF(bEnd.left(), bEnd.center().y())).toPoint();
+            dragText(pbEnd, pbStart);
+            QCOMPARE(tx()->text.mid(tc->textEditSelStart(), tc->textEditSelEnd() - tc->textEditSelStart()), QStringLiteral("Blue"));
+            // Restore Red colour so later checks are unaffected
+            tc->setTextEditSelection(5, 8);
+            emit fillBtn->colorPicked(QColor(0xFF, 0x00, 0x00));
+            QCoreApplication::processEvents();
+        }
+
+        // 7. Double-click selects word; Esc commits and stops caret timer (0% idle CPU)
+        const QRectF cRed = textlayout::build(*tx()).caretRect(*tx(), 6);
+        const QPoint redPt = tc->toView(QPointF(cRed.left() + 4, cRed.center().y())).toPoint();
+        QTest::mouseDClick(tc, Qt::LeftButton, Qt::NoModifier, redPt);
+        QCoreApplication::processEvents();
+        QCOMPARE(tx()->text.mid(tc->textEditSelStart(), tc->textEditSelEnd() - tc->textEditSelStart()), QStringLiteral("Red"));
+
+        QTest::keyClick(tc, Qt::Key_Escape);
+        QVERIFY(!tc->isTextEditing());
+        QVERIFY(!tc->caretTimerActive());
+
+        // 8. Brand-new empty text discarded cleanly on Esc (no ghost object)
+        const int beforeCount = countObjects(td);
+        click(tc, {300, 100});
+        QVERIFY(tc->isTextEditing());
+        QTest::keyClick(tc, Qt::Key_Escape);
+        QVERIFY(!tc->isTextEditing());
+        QVERIFY(!tc->caretTimerActive());
+        QCOMPARE(countObjects(td), beforeCount);
+
+        // 9. Double-clicking existing text with Pointer tool re-enters in-place edit
+        appState().setTool(Tool::Pointer);
+        QTest::mouseDClick(tc, Qt::LeftButton, Qt::NoModifier, redPt);
+        QCoreApplication::processEvents();
+        QVERIFY(tc->isTextEditing());
+        QCOMPARE(tc->textEditObjectId(), txId);
+        tc->finishTextEdit(true);
+        QVERIFY(!tc->caretTimerActive());
+    }
+
+    void richTextAuditFixes() {
+        // 1. Find & Replace vs textRuns (What::Text, What::Font, What::Color)
+        {
+            VObject o;
+            o.type = ObjType::Text;
+            o.rect = QRectF(10, 10, 200, 30);
+            o.text = QStringLiteral("Hello Red World");
+            o.fontFamily = QStringLiteral("Sans Serif");
+            o.fontSize = 18;
+            o.fill = QColor(0x11, 0x11, 0x11);
+            o.fillOn = true;
+            TextStylePatch rp;
+            rp.setBold = true; rp.bold = true;
+            rp.setFontSize = true; rp.fontSize = 28;
+            rp.setColor = true; rp.color = QColor(0xFF, 0x00, 0x00);
+            textruns::applyStyle(o, 6, 3, rp);
+
+            fr::Query qt;
+            qt.what = fr::What::Text;
+            qt.find = QStringLiteral("Hello");
+            qt.replace = QStringLiteral("Hi");
+            QCOMPARE(fr::replaceIn(o, qt), 1);
+            QCOMPARE(o.text, QStringLiteral("Hi Red World"));
+            QCOMPARE(textruns::styleAt(o, 3).color, QColor(0xFF, 0x00, 0x00));
+            QCOMPARE(textruns::styleAt(o, 3).bold, true);
+            QCOMPARE(textruns::styleAt(o, 3).fontSize, 28.0);
+
+            fr::Query qf;
+            qf.what = fr::What::Font;
+            qf.sizeFrom = 28.0;
+            qf.sizeTo = 36.0;
+            QVERIFY(!fr::matchIn(o, qf).isEmpty());
+            QCOMPARE(fr::replaceIn(o, qf), 1);
+            QCOMPARE(o.fontSize, 18.0);
+            QCOMPARE(textruns::styleAt(o, 3).fontSize, 36.0);
+
+            fr::Query qc;
+            qc.what = fr::What::Color;
+            qc.from = QColor(0xFF, 0x00, 0x00);
+            qc.to = QColor(0x00, 0xAA, 0x00);
+            qc.fills = true;
+            QVERIFY(!fr::matchIn(o, qc).isEmpty());
+            QVERIFY(fr::replaceIn(o, qc) >= 1);
+            QCOMPARE(textruns::styleAt(o, 3).color, QColor(0x00, 0xAA, 0x00));
+        }
+
+        // 2. insertRichText multi-run insertion preserves surrounding and pasted runs
+        {
+            VObject src;
+            src.type = ObjType::Text;
+            src.text = QStringLiteral("OneTwoThree");
+            src.fontSize = 16;
+            src.fill = Qt::black;
+            TextStylePatch p1; p1.setColor = true; p1.color = QColor(0xCC, 0x00, 0x00);
+            TextStylePatch p2; p2.setBold = true; p2.bold = true;
+            TextStylePatch p3; p3.setItalic = true; p3.italic = true; p3.setFontSize = true; p3.fontSize = 24;
+            textruns::applyStyle(src, 0, 3, p1);
+            textruns::applyStyle(src, 3, 3, p2);
+            textruns::applyStyle(src, 6, 5, p3);
+            const QVector<TextRun> clipRuns = textruns::extractRuns(src, 0, src.text.size());
+
+            VObject dst;
+            dst.type = ObjType::Text;
+            dst.text = QStringLiteral("start end");
+            dst.fontSize = 16;
+            dst.fill = Qt::black;
+            TextStylePatch pb; pb.setColor = true; pb.color = QColor(0x00, 0x00, 0xEE);
+            textruns::applyStyle(dst, 6, 3, pb);
+
+            textruns::insertRichText(dst, 6, src.text, clipRuns);
+            QCOMPARE(dst.text, QStringLiteral("start OneTwoThreeend"));
+            QCOMPARE(textruns::styleAt(dst, 6).color, QColor(0xCC, 0x00, 0x00));
+            QCOMPARE(textruns::styleAt(dst, 9).bold, true);
+            QCOMPARE(textruns::styleAt(dst, 12).italic, true);
+            QCOMPARE(textruns::styleAt(dst, 12).fontSize, 24.0);
+            QCOMPARE(textruns::styleAt(dst, 17).color, QColor(0x00, 0x00, 0xEE));
+        }
+
+        // 3. Styles no-op undo: applying fill-only style to text with bold-only run and same fill
+        {
+            VObject o;
+            o.type = ObjType::Text;
+            o.text = QStringLiteral("Bold");
+            o.fill = Qt::black;
+            o.fillOn = true;
+            TextStylePatch pb; pb.setBold = true; pb.bold = true;
+            textruns::applyStyle(o, 0, 4, pb);
+            Style st = Style::fromObject(o, QStringLiteral("FillOnly"));
+            st.hasFill = true;
+            st.hasStroke = false;
+            st.hasEffects = false;
+            st.hasText = false;
+            st.hasOpacityBlend = false;
+            QVERIFY(!st.applyTo(o));
+        }
+
+        // 4. Symbols scaling scales per-run font sizes
+        {
+            Document *sd = Document::createNew(200, 200, Qt::white);
+            VObject t;
+            t.id = sd->newId();
+            t.type = ObjType::Text;
+            t.rect = QRectF(10, 10, 100, 40);
+            t.text = QStringLiteral("BigSmall");
+            t.fontSize = 16;
+            TextStylePatch ps; ps.setFontSize = true; ps.fontSize = 32;
+            textruns::applyStyle(t, 0, 3, ps);
+            sd->addObject(t);
+            sd->selectOnly(t.id);
+            Symbol sym;
+            sym.name = QStringLiteral("TxtSym");
+            sym.frames = {{t}};
+            const quint64 symId = sd->addSymbol(sym);
+            const QVector<quint64> instIds = sd->insertInstance(symId, QPointF(100, 100));
+            QVERIFY(!instIds.isEmpty());
+            VObject *inst = sd->find(instIds[0]);
+            QVERIFY(inst != nullptr);
+            QRectF r = inst->bounds();
+            inst->setBounds(QRectF(r.x(), r.y(), r.width() * 2.0, r.height() * 2.0));
+            sd->selectOnly(inst->id);
+            const QVector<quint64> broken = sd->breakApart();
+            QCOMPARE(broken.size(), 1);
+            const VObject *out = sd->find(broken[0]);
+            QVERIFY(out != nullptr);
+            QVERIFY(std::abs(out->fontSize - 32.0) < 0.5);
+            QVERIFY(std::abs(textruns::styleAt(*out, 0).fontSize - 64.0) < 0.5);
+            delete sd;
+        }
+
+        // 5. Mixed-state spinbox transition from em-dash back to same numeric value
+        //    + Surrogate-pair cursor/delete + Frame-switch cancels empty new text
+        {
+            DocumentView *v = w->addDocument(Document::createNew(400, 160, Qt::white));
+            Document *td = v->doc();
+            Canvas *tc = v->canvas();
+            QCoreApplication::processEvents();
+
+            VObject t;
+            t.id = td->newId();
+            t.type = ObjType::Text;
+            t.rect = QRectF(20, 20, 100, 30);
+            t.text = QStringLiteral("AB");
+            t.fontSize = 18;
+            t.fill = Qt::black;
+            t.fillOn = true;
+            TextStylePatch p28; p28.setFontSize = true; p28.fontSize = 28;
+            textruns::applyStyle(t, 1, 1, p28);
+            t.fitTextBox();
+            td->addObject(t);
+            td->commit(QStringLiteral("Add Mixed"));
+            td->selectOnly(t.id);
+
+            VObject *to = td->find(t.id);
+            tc->beginTextEdit(to, 0, true, false);
+            QCoreApplication::processEvents();
+
+            auto *pi = w->findChild<PropertyInspector *>();
+            QVERIFY(pi != nullptr);
+            auto *fsSpin = pi->findChild<QDoubleSpinBox *>(QStringLiteral("fontSize"));
+            if (!fsSpin) {
+                for (auto *sp : pi->findChildren<QDoubleSpinBox *>()) {
+                    if (sp->property("lwMixed").toBool()) { fsSpin = sp; break; }
+                }
+            }
+            QVERIFY(fsSpin != nullptr);
+            auto *fsLe = fsSpin->findChild<QLineEdit *>();
+            QVERIFY(fsLe != nullptr);
+            QCOMPARE(fsLe->text(), QStringLiteral("\u2014"));
+
+            // Select only 'A' (18pt, same as cached spinbox value): em-dash must clear!
+            tc->setTextEditSelection(0, 1);
+            QCoreApplication::processEvents();
+            QVERIFY2(fsLe->text() != QStringLiteral("\u2014"), qPrintable(fsLe->text()));
+            tc->finishTextEdit(true);
+
+            // Surrogate-pair navigation & delete ("A😀B")
+            to = td->find(t.id);
+            to->text = QStringLiteral("A") + QString::fromUcs4(U"\U0001F600", 1) + QStringLiteral("B");
+            to->textRuns.clear();
+            to->fitTextBox();
+            tc->beginTextEdit(to, 0, false, false);
+            QTest::keyClick(tc, Qt::Key_Right); // after 'A' (pos 1)
+            QCOMPARE(tc->textEditSelStart(), 1);
+            QTest::keyClick(tc, Qt::Key_Right); // after emoji (pos 3, NOT 2!)
+            QCOMPARE(tc->textEditSelStart(), 3);
+            QTest::keyClick(tc, Qt::Key_Left);  // back before emoji (pos 1)
+            QCOMPARE(tc->textEditSelStart(), 1);
+            QTest::keyClick(tc, Qt::Key_Delete); // deletes whole surrogate pair
+            QCOMPARE(td->find(t.id)->text, QStringLiteral("AB"));
+            // Re-insert emoji and test Backspace
+            td->find(t.id)->text = QStringLiteral("A") + QString::fromUcs4(U"\U0001F600", 1) + QStringLiteral("B");
+            tc->setTextEditSelection(3, 3);
+            QTest::keyClick(tc, Qt::Key_Backspace);
+            QCOMPARE(td->find(t.id)->text, QStringLiteral("AB"));
+            tc->finishTextEdit(true);
+
+            // Frame switch discards uncommitted empty brand-new text
+            td->appendFrame();
+            td->setCurrentFrame(0);
+            const int f0Before = countObjects(td);
+            VObject nt;
+            nt.id = td->newId();
+            nt.type = ObjType::Text;
+            nt.rect = QRectF(50, 50, 12, 20);
+            td->addObject(nt);
+            tc->beginTextEdit(td->find(nt.id), 0, false, true);
+            QVERIFY(tc->isTextEditing());
+            td->setCurrentFrame(1);
+            QVERIFY(!tc->isTextEditing());
+            td->setCurrentFrame(0);
+            QCOMPARE(countObjects(td), f0Before);
+        }
     }
 };
 
