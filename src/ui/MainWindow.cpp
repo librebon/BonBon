@@ -21,6 +21,8 @@
 #include "io/CssExport.h"
 #include "io/DocIO.h"
 #include "FaviconDialog.h"
+#include "FwImportDialog.h"
+#include "io/FireworksPngIO.h"
 #include "LiquifyDialog.h"
 #include "TraceDialog.h"
 #include "PixelUpscaleDialog.h"
@@ -2158,7 +2160,27 @@ bool MainWindow::openFile(const QString &path) {
     } else {
         // layered (PSD / ORA / XCF), vector (SVG / SVGZ), editable PNG and every flat format
         QStringList notes;
-        doc = docio::open(path, &err, &notes);
+        bool cancelled = false;
+        // Fireworks PNGs: offer the per-layer / per-object choice between editable objects and flattened pixels
+        QByteArray fwData;
+        if (path.endsWith(QLatin1String(".png"), Qt::CaseInsensitive)) {
+            QFile ff(path);
+            if (ff.open(QIODevice::ReadOnly)) fwData = ff.readAll();
+        }
+        if (!fwData.isEmpty() && !docio::isEditablePng(fwData) && fwpng::isFireworksPng(fwData)) {
+            fwpng::FwImportPreview pv = fwpng::previewFireworksPng(fwData, path);
+            if (pv.ok && !pv.layers.isEmpty()) {
+                FwImportDialog dlg(pv, this);
+                if (dlg.exec() != QDialog::Accepted) cancelled = true;
+                else {
+                    doc = fwpng::buildDocument(pv, dlg.importObjectAsNative());
+                    for (const fwpng::FwLayerPreview &L : pv.layers) notes << L.notes;
+                    notes.removeDuplicates();
+                }
+            }
+        }
+        if (!doc && !cancelled) doc = docio::open(path, &err, &notes);
+        if (cancelled) return false;
         if (doc) {
             QFileInfo fi(path);
             QFile pf(path);
@@ -4674,6 +4696,10 @@ QMenu *MainWindow::buildCanvasContextMenu(Document *d) {
         add(menu, "modify.unlockall");
     }
     sep();
+    if (d && d->selection.size() > 1) {
+        add(menu, "view.fitsel");
+        sep();
+    }
     add(menu, "view.properties");
     menu->setProperty("context", kind);
     return menu;

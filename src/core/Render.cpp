@@ -48,11 +48,12 @@ namespace {
 // fills, undo/redo restoring different pixels, etc.).
 struct VisualEntry {
     QImage img;
-    QRect area;
+    QRect area;     // placement relative to the translation-normalised object (see translationOf)
 };
 QMutex g_visualMu;
 QCache<QByteArray, VisualEntry> g_visualCache(512 * 1024); // cost = KB of image data
 std::atomic<bool> g_visualEnabled{true};
+std::atomic<qint64> g_visualHits{0}, g_visualMisses{0};
 
 // Body blit cache: a symbol rasterised at a given linear/device scale, reused by every instance
 // that shares that scale. Pixel-identical to drawing the children under the same transform.
@@ -102,9 +103,36 @@ QByteArray symbolBodyKey(quint64 symbolId) {
     return symbolBodyKey(symbolId, 0, stack);
 }
 
+// Whole-pixel translation that takes the object to its translation-normalised position: the
+// integer part of its bounds' top-left is removed, the fractional part stays. Rendering is
+// invariant under whole-pixel translations (bitmap snapping rounds to the pixel grid, effects
+// work in the object's own buffer), so moving an object by whole pixels reuses its cached visual
+// and only shifts the placement. Fractional moves change the key and re-render.
+QPoint translationOf(const VObject &o) {
+    const QRectF b = o.bounds();
+    if (!std::isfinite(b.left()) || !std::isfinite(b.top())) return QPoint();
+    return QPoint(int(std::floor(b.left())), int(std::floor(b.top())));
+}
+
+void translateForKey(VObject &o, const QPointF &d) {
+    o.moveBy(d);
+    // an unlinked mask stays put when the group moves, but for the key it travels with the
+    // group so the mask's position relative to the group is what the key records
+    if (o.type == ObjType::Group && !o.maskLinked)
+        for (VObject &m : o.maskObj) translateForKey(m, d);
+}
+
 // Content-only key (no clip): cache the full object visual and let the painter clip on blit.
-QByteArray visualKey(const VObject &o) {
-    QByteArray k = lwd::objectContentKey(o);
+// The key ignores whole-pixel translations (see translationOf).
+QByteArray visualKey(const VObject &o, const QPoint &shift) {
+    QByteArray k;
+    if (shift.isNull()) {
+        k = lwd::objectContentKey(o);
+    } else {
+        VObject c = o;
+        translateForKey(c, QPointF(-shift.x(), -shift.y()));
+        k = lwd::objectContentKey(c);
+    }
     if (o.type == ObjType::Instance) {
         k.append("|sym|");
         k.append(symbolBodyKey(o.symbolId));
@@ -141,6 +169,9 @@ int objectVisualCacheEntries() {
     QMutexLocker lock(&g_visualMu);
     return g_visualCache.count();
 }
+// Test hooks: visual cache lookups that reused / rebuilt an object's rendered image.
+qint64 objectVisualCacheHits() { return g_visualHits.load(std::memory_order_relaxed); }
+qint64 objectVisualCacheMisses() { return g_visualMisses.load(std::memory_order_relaxed); }
 
 namespace {
 // A bitmap drawn axis-aligned covers whole device pixels (v0.3.4). Before, a scaled bitmap whose edge
@@ -500,13 +531,16 @@ QImage renderObject(const VObject &o, QRect *areaOut, const QRect &clip) {
     const bool useVisual = g_visualEnabled.load(std::memory_order_relaxed)
                            && !(o.type == ObjType::Instance && !anyFxEarly);
     QByteArray key;
+    const QPoint shift = useVisual ? translationOf(o) : QPoint();
     if (useVisual) {
-        key = visualKey(o);
+        key = visualKey(o, shift);
         QMutexLocker lock(&g_visualMu);
         if (VisualEntry *hit = g_visualCache.object(key)) {
-            if (areaOut) *areaOut = hit->area;
+            g_visualHits.fetch_add(1, std::memory_order_relaxed);
+            if (areaOut) *areaOut = hit->area.translated(shift);
             return hit->img;
         }
+        g_visualMisses.fetch_add(1, std::memory_order_relaxed);
     }
     QImage img(area.size(), QImage::Format_ARGB32_Premultiplied);
     img.fill(0);
@@ -527,7 +561,7 @@ QImage renderObject(const VObject &o, QRect *areaOut, const QRect &clip) {
     if (useVisual && !img.isNull()) {
         QMutexLocker lock(&g_visualMu);
         // another thread may have filled it; insert is fine either way
-        g_visualCache.insert(key, new VisualEntry{img, area}, qMax(1, int(img.sizeInBytes() / 1024)));
+        g_visualCache.insert(key, new VisualEntry{img, area.translated(-shift)}, qMax(1, int(img.sizeInBytes() / 1024)));
     }
     return img;
 }

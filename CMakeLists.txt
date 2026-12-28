@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.19)
-project(Libreworks VERSION 0.3.43 LANGUAGES C CXX)
+project(Libreworks VERSION 0.3.44 LANGUAGES C CXX)
 
 include(cmake/LwBrand.cmake)
 configure_file(${CMAKE_SOURCE_DIR}/src/brand/Brand.h.in
@@ -95,6 +95,7 @@ add_library(lwcore STATIC
   src/io/HeifIO.cpp src/io/RawIO.cpp src/io/PngIO.cpp src/io/QoiIO.cpp src/io/CHeaderIO.cpp src/io/JpegIO.cpp
   src/io/PsdIO.cpp src/io/OraIO.cpp src/io/XcfIO.cpp
   src/io/SvgIO.cpp src/io/DocIO.cpp src/io/DocIO.h
+  src/io/FireworksPngIO.cpp src/io/FireworksPngIO.h
   src/io/Zip.cpp src/io/Zip.h
   src/io/LwdFormat.cpp src/io/LwdFormat.h
   src/io/HtmlExport.cpp src/io/HtmlExport.h
@@ -181,7 +182,10 @@ elseif(LW_BUILD_JPEG_ENCODERS AND APPLE)
   # macOS: the same private libraries as .dylibs, loaded with dlopen(RTLD_LOCAL) (see JpegIO.cpp).
   # Mach-O uses a two-level namespace, so each library's jpeg_* calls bind to its own definitions
   # and cannot clash with the libjpeg-turbo that Qt / the app link against (no RTLD_DEEPBIND needed).
-  # Built with the libjpeg 6.2 API/ABI like Linux. WITH_SIMD=OFF, so no nasm is needed (arm64 uses
+  # Built with the libjpeg 8 API/ABI (JPEG_LIB_VERSION 80) like Windows, to match the jpeglib.h of
+  # Homebrew's libjpeg-turbo that JpegIO.cpp is compiled against (jpeg_CreateCompress rejects a
+  # caller whose JPEG_LIB_VERSION / struct size differ, which made every encode return 0 bytes when
+  # these were built with the 6.2 ABI). WITH_SIMD=OFF, so no nasm is needed (arm64 uses
   # mozjpeg's C code; jpegli gets NEON through Highway).
   include(ExternalProject)
   set(LW_JPEG_ENC_DIR ${CMAKE_BINARY_DIR}/jpeg-encoders)
@@ -197,7 +201,7 @@ elseif(LW_BUILD_JPEG_ENCODERS AND APPLE)
     URL ${CMAKE_SOURCE_DIR}/third_party/archives/mozjpeg-4.1.5.tar.gz
     CMAKE_ARGS ${_lw_macargs} -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DENABLE_SHARED=ON -DENABLE_STATIC=OFF
                -DPNG_SUPPORTED=OFF -DWITH_TURBOJPEG=OFF -DWITH_JAVA=OFF -DWITH_SIMD=OFF -DREQUIRE_SIMD=OFF
-               -DWITH_ARITH_ENC=OFF -DWITH_ARITH_DEC=OFF -DWITH_12BIT=OFF -DWITH_MEM_SRCDST=ON
+               -DWITH_ARITH_ENC=OFF -DWITH_ARITH_DEC=OFF -DWITH_12BIT=OFF -DWITH_MEM_SRCDST=ON -DWITH_JPEG8=ON
     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target jpeg
     INSTALL_COMMAND ${CMAKE_COMMAND} -DLW_SRC_DIR=<BINARY_DIR> -DLW_DST=${LW_JPEG_ENC_DIR}/liblw-mozjpeg.dylib
                     -DLW_ID=@rpath/liblw-mozjpeg.dylib -P ${CMAKE_SOURCE_DIR}/packaging/macos/install-jpeg-dylib.cmake
@@ -212,7 +216,7 @@ elseif(LW_BUILD_JPEG_ENCODERS AND APPLE)
                -DJPEGLI_ENABLE_DOXYGEN=OFF -DJPEGLI_ENABLE_MANPAGES=OFF -DJPEGLI_ENABLE_JNI=OFF
                -DJPEGLI_ENABLE_SJPEG=OFF -DJPEGLI_ENABLE_OPENEXR=OFF -DJPEGLI_ENABLE_SKCMS=OFF
                -DJPEGLI_FORCE_SYSTEM_HWY=ON -DJPEGLI_FORCE_SYSTEM_LCMS2=ON -DJPEGLI_BUNDLE_LIBPNG=NO
-               -DJPEGLI_ENABLE_JPEGLI_LIBJPEG=ON -DJPEGLI_LIBJPEG_LIBRARY_SOVERSION=62 -DJPEGLI_LIBJPEG_LIBRARY_VERSION=62.3.0
+               -DJPEGLI_ENABLE_JPEGLI_LIBJPEG=ON -DJPEGLI_LIBJPEG_LIBRARY_SOVERSION=8 -DJPEGLI_LIBJPEG_LIBRARY_VERSION=8.3.0
     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target jpeg -j
     INSTALL_COMMAND ${CMAKE_COMMAND} -DLW_SRC_DIR=<BINARY_DIR>/lib/jpegli -DLW_DST=${LW_JPEG_ENC_DIR}/liblw-jpegli.dylib
                     -DLW_ID=@rpath/liblw-jpegli.dylib -P ${CMAKE_SOURCE_DIR}/packaging/macos/install-jpeg-dylib.cmake
@@ -307,6 +311,7 @@ add_library(lwui STATIC
   src/ui/KeyboardPrefs.cpp src/ui/KeyboardPrefs.h
   src/ui/TabletPrefs.cpp src/ui/TabletPrefs.h
   src/ui/FaviconDialog.cpp src/ui/FaviconDialog.h
+  src/ui/FwImportDialog.cpp src/ui/FwImportDialog.h
   src/ui/MainWindow.cpp src/ui/MainWindow.h
   src/ui/UpdateCheck.cpp src/ui/UpdateCheck.h
 )
@@ -327,6 +332,11 @@ set_target_properties(${LW_EXE_NAME} PROPERTIES OUTPUT_NAME ${LW_EXE_NAME} RUNTI
 if(WIN32)
   # Windows: GUI subsystem, icon + version resource (packaging/windows/app.rc.in)
   include(packaging/windows/windows.cmake)
+endif()
+if(APPLE)
+  # macOS: bundle Noto Sans (regular + bold) so the UI uses the same face as the Linux builds
+  # (theme::apply sets it as the application font); in lwui so the tests get it too.
+  target_sources(lwui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/packaging/windows/fonts/fonts.qrc)
 endif()
 if(APPLE)
   # macOS: Bonbon.app bundle with Info.plist (identifier, version, .bon/.lwd document types, icon).
@@ -638,6 +648,18 @@ add_dependencies(v073_test ${LW_EXE_NAME})
 target_compile_definitions(v073_test PRIVATE LW_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 add_test(NAME v073 COMMAND v073_test)
 set_tests_properties(v073 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(v074_test tests/v074_test.cpp)
+target_link_libraries(v074_test PRIVATE lwui Qt6::Test)
+add_dependencies(v074_test ${LW_EXE_NAME})
+add_test(NAME v074 COMMAND v074_test)
+set_tests_properties(v074 PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+add_executable(fireworks_png_test tests/fireworks_png_test.cpp)
+target_link_libraries(fireworks_png_test PRIVATE lwui Qt6::Test ZLIB::ZLIB)
+add_dependencies(fireworks_png_test ${LW_EXE_NAME})
+add_test(NAME fireworks_png COMMAND fireworks_png_test)
+set_tests_properties(fireworks_png PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 add_executable(web_export_test tests/web_export_test.cpp)
 target_link_libraries(web_export_test PRIVATE lwui Qt6::Test)

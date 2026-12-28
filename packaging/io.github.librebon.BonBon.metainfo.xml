@@ -31,11 +31,17 @@
   </description>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.43/data/screenshots/01-main.png</image>
+      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.44/data/screenshots/01-main.png</image>
       <caption>Editing a bitmap document</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.44" date="2026-12-28">
+      <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.44</url>
+      <description>
+        <p>Macromedia Fireworks PNG files can now be imported. An import dialog shows the document as a tree of layers and objects, each with a pixel-accuracy comparison against the Fireworks original, and lets you choose for each object whether to keep it as an editable object or import it as flattened pixels inside its original layer. The importer reads curved paths, strokes, blend modes and opacity, gradients, groups and masks, Live Effects, slices and hotspots, and animation frames. The canvas right-click menu now offers Fit Selection when several objects are selected. Fixes keep the orientation of rotated and flipped Auto Shapes, reuse cached object rendering and Live Effects while dragging, and correct repaints of the transparent checkerboard. On macOS, JPEG exports with MozJPEG or jpegli no longer produce empty files, and the Property Inspector uses the bundled UI font so it fits its width.</p>
+      </description>
+    </release>
     <release version="0.3.43" date="2026-12-21">
       <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.43</url>
       <description>

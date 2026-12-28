@@ -16,6 +16,8 @@ QImage renderObjects(const QVector<VObject> &objs, const QRect &area);
 void setObjectVisualCacheEnabled(bool on);
 void clearObjectVisualCache();
 int objectVisualCacheEntries();
+qint64 objectVisualCacheHits();
+qint64 objectVisualCacheMisses();
 // Test hook: digest of a symbol body, including nested instance bodies.
 QByteArray symbolBodyDigest(quint64 symbolId);
 // Symbol-body blit cache (0.3.20): one raster per (body digest, frame, scale/interp).

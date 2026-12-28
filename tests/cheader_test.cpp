@@ -21,6 +21,12 @@ namespace {
 using namespace cheader;
 
 constexpr int W = 13, H = 7;   // odd width: sub-byte rows are padded
+// Mach-O section names are "segment,section"; ELF uses plain names such as ".rodata.lwimg".
+#ifdef __APPLE__
+constexpr const char *kSectionName = "__CONST,__lwimg";
+#else
+constexpr const char *kSectionName = ".rodata.lwimg";
+#endif
 
 QImage frameImage(int f) {
     QImage img(W, H, QImage::Format_ARGB32);
@@ -390,7 +396,7 @@ void runCHeaderTests(const QString &tmpDir, const Report &report) {
     cases.append({"Indexed 8, 3 frames, shared palette", Indexed8, 3, [](ExportOptions &o) { o.colors = 32; }});
     cases.append({"Indexed 4, 2D, 2 frames", Indexed4, 2, [](ExportOptions &o) { o.chFrameLayout = 1; }});
     cases.append({"PROGMEM + aligned + section, no stdint", RGB565LE, 1, [](ExportOptions &o) {
-        o.chProgmem = true; o.chAligned = true; o.chSection = true; o.chSectionName = ".rodata.lwimg"; o.chStdint = false; o.chElement = 1; }});
+        o.chProgmem = true; o.chAligned = true; o.chSection = true; o.chSectionName = kSectionName; o.chStdint = false; o.chElement = 1; }});
     cases.append({"PROGMEM 1-bit, 2 frames", Mono1, 2, [](ExportOptions &o) { o.chProgmem = true; o.dither = false; }});
     cases.append({"XBM style", Mono1, 1, [](ExportOptions &o) { o.chStyle = 1; o.dither = false; }});
     cases.append({"XBM style inverted, 2 frames", Mono1, 2, [](ExportOptions &o) { o.chStyle = 1; o.chInvert = true; o.dither = false; }});
@@ -428,7 +434,7 @@ void runCHeaderTests(const QString &tmpDir, const Report &report) {
         if (o.chStyle == 0 && text.contains("#include <stdint.h>") != o.chStdint) problems << "stdint include";
         if (o.chProgmem && o.chStyle == 0 && !(text.contains("#include <avr/pgmspace.h>") && text.contains("] PROGMEM"))) problems << "PROGMEM";
         if (o.chAligned && !text.contains("__attribute__((aligned(4)))")) problems << "aligned";
-        if (o.chSection && !text.contains("__attribute__((section(\".rodata.lwimg\")))")) problems << "section";
+        if (o.chSection && !text.contains(QStringLiteral("__attribute__((section(\"%1\")))").arg(QLatin1String(kSectionName)))) problems << "section";
         if (o.chRle && o.chStyle == 0 && !text.contains(o.chStdint ? "size_t unpack(const uint8_t *in" : "size_t unpack(const unsigned char *in")) problems << "RLE decoder comment";
         if (!o.chStdint && o.chStyle == 0 && (text.contains("uint8_t") || text.contains("uint16_t") || text.contains("uint32_t") || text.contains("stdint")))
             problems << "stdint types without stdint.h";

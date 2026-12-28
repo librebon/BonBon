@@ -108,7 +108,7 @@ QString exeDir() {
 #  define LW_JPEGLI_LABEL "jpegli (libjpeg8 API)"
 #elif defined(__APPLE__)
 #  define LW_JPEG_LIB(n) "liblw-" n ".dylib"
-#  define LW_JPEGLI_LABEL "jpegli (libjpeg62 API)"
+#  define LW_JPEGLI_LABEL "jpegli (libjpeg8 API)"   // built with the libjpeg 8 ABI, like Homebrew's libjpeg-turbo
 #else
 #  define LW_JPEG_LIB(n) "liblw-" n ".so"
 #  define LW_JPEGLI_LABEL "jpegli (libjpeg62 API)"

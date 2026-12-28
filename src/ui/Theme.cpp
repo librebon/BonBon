@@ -52,6 +52,9 @@
 #include <QTimer>
 #include <QTextDocument>
 #include <QFontMetrics>
+#ifdef Q_OS_MACOS
+#include <QFontDatabase>
+#endif
 #include <QEvent>
 #include <QAbstractSpinBox>
 #include <cmath>
@@ -1371,6 +1374,25 @@ void apply(QApplication &app, const QString &idIn, const QColor &accent) {
     // Pin input widgets after the polish pass: a platform theme may have
     // written a host palette onto inner QLineEdits during setPalette/polish.
     forceInputPalettes(&app, false);
+#ifdef Q_OS_MACOS
+    // After the style sheet: macOS otherwise uses the system font (.AppleSystemUIFont), whose wider
+    // glyphs made Property Inspector page 1 need 1074 px in a 1046 px viewport at a 1400 px window.
+    // The Linux builds get Noto Sans from fontconfig (Windows ships it too, see main.cpp), so use the
+    // same face (packaging/windows/fonts, SIL OFL 1.1) and keep the current size.
+    {
+        static bool loaded = false;
+        if (!loaded) {
+            loaded = true;
+            if (QFontDatabase::addApplicationFont(QStringLiteral(":/lw-fonts/NotoSans-Regular.ttf")) >= 0) {
+                QFontDatabase::addApplicationFont(QStringLiteral(":/lw-fonts/NotoSans-Bold.ttf"));
+                QFont uiFont = app.font();
+                uiFont.setFamily(QStringLiteral("Noto Sans"));
+                uiFont.setStyleHint(QFont::SansSerif);
+                QApplication::setFont(uiFont);
+            }
+        }
+    }
+#endif
     g_applyingTheme = false;
     for (QWidget *w : tops) {
         w->setUpdatesEnabled(true);

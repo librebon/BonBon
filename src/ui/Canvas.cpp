@@ -351,7 +351,7 @@ void Canvas::paintCanvasBackdrop(QPainter &p, const QRect &wr)
     } else if (s.canvasColor.alpha() < 255) {
         const int cs = 8;
         p.save();
-        p.setClipRect(cr);
+        p.setClipRect(cr, Qt::IntersectClip);   // keep the partial-repaint clip (wr)
         p.fillRect(cr, Qt::white);
         QRect vis = cr.toAlignedRect().intersected(wr);
         const int ox = int(std::floor(cr.left())), oy = int(std::floor(cr.top()));
@@ -373,7 +373,7 @@ void Canvas::paintCanvasBackdrop(QPainter &p, const QRect &wr)
                              QPointF(snappedCoord(m_origin.x(), src.left() + src.width(), m_zoom, dpr),
                                      snappedCoord(m_origin.y(), src.top() + src.height(), m_zoom, dpr)));
             p.save();
-            p.setClipRect(cr);
+            p.setClipRect(cr, Qt::IntersectClip);   // keep the partial-repaint clip (wr)
             p.setRenderHint(QPainter::SmoothPixmapTransform, m_zoom < 1.0);
             p.drawImage(dst, img, QRectF(src));
             p.restore();

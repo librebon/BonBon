@@ -45,7 +45,12 @@ void transformObject(VObject &o, const QTransform &t) {
         return;
     }
     const bool axis = isAxisAligned(t);
-    if (o.usesXform() && (o.hasXform() || !axis || o.type == ObjType::Instance)) {
+    // Auto Shapes are asymmetric (arrows, stars, speech bubbles, ...): an axis-aligned map that
+    // turns or mirrors them (quarter turns, 180°, flips) must stay in xform. Baking it into rect
+    // would rebuild the shape in its original orientation inside the new bounding box.
+    const bool autoOriented = o.type == ObjType::AutoShape
+        && !(near0(t.m12()) && near0(t.m21()) && t.m11() > 0 && t.m22() > 0);
+    if (o.usesXform() && (o.hasXform() || !axis || o.type == ObjType::Instance || autoOriented)) {
         // non-destructive: the object's own geometry stays as it is
         o.xform = o.xform * t;
         if (o.xform.isIdentity()) o.xform = QTransform();
