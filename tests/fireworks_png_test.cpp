@@ -6,6 +6,8 @@
 #include "ui/FwImportDialog.h"
 #include <QCheckBox>
 #include <QTreeWidget>
+#include <QDialogButtonBox>
+#include <QPushButton>
 #include <QtTest>
 #include <QtEndian>
 #include <zlib.h>
@@ -311,7 +313,7 @@ private slots:
     void buildObjectsAndFlattened() {
         Fixture fx = makeFixture(true);
         fwpng::FwImportPreview pv = fwpng::previewFireworksPng(fx.png);
-        QVERIFY(pv.ok);
+        QVERIFY2(pv.ok, qPrintable(pv.error));
         {
             std::unique_ptr<Document> d(fwpng::buildDocument(pv, {true, true, true}));
             QVERIFY(d);
@@ -542,7 +544,7 @@ private slots:
 
     void tightTextBoxRecomputed() {
         fwpng::FwImportPreview pv = fwpng::previewFireworksPng(makeFixture(false, true).png);
-        QVERIFY(pv.ok);
+        QVERIFY2(pv.ok, qPrintable(pv.error));
         const VObject &t = pv.layers[1].objects[0];
         QCOMPARE(t.type, ObjType::Text);
         // the stored Fireworks box was 12 x 10; Bonbon recomputed it to fit the text
@@ -573,7 +575,7 @@ private slots:
 
     void blankLayerAccuracy() {
         fwpng::FwImportPreview pv = fwpng::previewFireworksPng(makeFixture(false).png);
-        QVERIFY(pv.ok);
+        QVERIFY2(pv.ok, qPrintable(pv.error));
         // blank layers: both renders identically transparent -> 100%
         QCOMPARE(pv.layers[2].accuracyPercent, 100.0);
         // identical images -> 100, one blank vs non-blank -> lower
@@ -689,7 +691,7 @@ private slots:
     void objectPreviews() {
         Fixture fx = makeFixture(false);
         fwpng::FwImportPreview pv = fwpng::previewFireworksPng(fx.png);
-        QVERIFY(pv.ok);
+        QVERIFY2(pv.ok, qPrintable(pv.error));
         const auto &back = pv.layers[0];
         QCOMPARE(back.objectPreviews.size(), 2);
         QCOMPARE(back.objectPreviews[0].kind, QString("Rectangle"));
@@ -803,7 +805,7 @@ private slots:
 
     void dialog() {
         fwpng::FwImportPreview pv = fwpng::previewFireworksPng(makeFixture(false).png, "fixture.png");
-        QVERIFY(pv.ok);
+        QVERIFY2(pv.ok, qPrintable(pv.error));
         FwImportDialog dlg(pv);
         QTreeWidget *t = dlg.tree();
         QCOMPARE(t->columnCount(), 3);
@@ -866,6 +868,138 @@ private slots:
         QCOMPARE(dlg.importObjectAsNative(), (QVector<QVector<bool>>{{true, false}, {true}, {true}}));
         QVERIFY(t->topLevelItem(2)->flags() & Qt::ItemIsEnabled);
         QCOMPARE(dlg.allFlattenedBox()->checkState(), Qt::PartiallyChecked);
+    }
+
+    void hiddenObjectsAndBitmapGlow() {
+        TileStore ts;
+        const int W = 160, H = 120;
+        QImage back = solid(W, H, QColor(40, 40, 40));
+        QImage hidden = solid(30, 30, QColor(0, 255, 0));
+        QImage glowSrc(24, 24, QImage::Format_ARGB32);
+        glowSrc.fill(Qt::transparent);
+        for (int y = 4; y < 20; ++y)
+            for (int x = 4; x < 20; ++x) glowSrc.setPixel(x, y, qRgba(255, 255, 255, 255));
+
+        auto imgBody = [&](const QImage &img, double x, double y) {
+            QByteArray b;
+            b += vf("XOF", 0) + vf("YOF", 0) + vf("XLC", x) + vf("YLC", y);
+            b += vi("WPX", img.width()) + vi("HPX", img.height()) + vi("TSZ", 128);
+            b += vv("TIL", ts.til(img));
+            return b;
+        };
+        // stored top first: glowing bitmap, hidden green square, background
+        QByteArray glowImg = imgBody(glowSrc, 100, 50);
+        glowImg += vv("EFL", vs("CAT", "UNUSED") + vs("INM", "UNUSED") + effect({{"EffectIsVisible", "true"},
+                       {"EffectMoaID", "{7fe61102-6ce2-11d1-8c76000502701850}"}, {"BevelType", "4"},
+                       {"BevelWidth", "10"}, {"BevelContrast", "65"}, {"MaskSoftness", "12"},
+                       {"OuterBevelColor", "#df0000"}, {"ShowObject", "false"}, {"GlowStartDistance", "0"},
+                       {"GlowWidth", "5"}, {"mkbFile_WriteOnly_TemporaryEffectUiName", "Glow"}}));
+        glowImg += vv("DTA", QByteArray());
+        QByteArray hiddenImg = vb("VIS", false) + imgBody(hidden, 20, 20) + vv("DTA", QByteArray());
+        QByteArray objs = vv("IMG", glowImg) + vv("IMG", hiddenImg) + imgNode(ts, back, 0, 0);
+
+        QByteArray layer = vb("BKG", false) + vb("URL", false) + vs("LNM", "Layer 1") + vb("MSL", false);
+        layer += vv("CLL", vv("CEL", vb("LCK", false) + vv("ELM", objs)));
+        layer += vv("VIF", vb("VIS", true));
+        QByteArray root = vi("FRC", 1) + vf("WID", W) + vf("HIT", H) + vf("RES", 28.346457) + vi("BGC", 0xffffff);
+        root += vv("LYL", vv("LAY", layer));
+        QByteArray png("\x89PNG\r\n\x1a\n", 8);
+        QByteArray ihdr;
+        be32(ihdr, W); be32(ihdr, H);
+        ihdr.append("\x08\x06\x00\x00\x00", 5);
+        png += chunk("IHDR", ihdr);
+        png += chunk("mkTS", deflateAll(vv("MKB", root)));
+        png += ts.chunks;
+        QByteArray raw;
+        for (int y = 0; y < H; ++y) {
+            raw.append('\0');
+            for (int x = 0; x < W; ++x) raw.append("\x28\x28\x28\xff", 4);
+        }
+        png += chunk("IDAT", deflateAll(raw));
+        png += chunk("IEND", QByteArray());
+
+        fwpng::FwImportPreview pv = fwpng::previewFireworksPng(png, "glow.png");
+        QVERIFY2(pv.ok, qPrintable(pv.error));
+        QCOMPARE(pv.layers.size(), 1);
+        const auto &ops = pv.layers[0].objectPreviews;   // bottom first
+        QCOMPARE(ops.size(), 3);
+        QVERIFY(ops[0].visible);
+        QVERIFY(!ops[1].visible);
+        QVERIFY(ops[2].visible);
+        QVERIFY(ops[2].cachedPixelsPreEffect);
+        QCOMPARE(ops[2].native.effects.size(), 1);
+        QVERIFY(!ops[1].native.visible);
+
+        // native import: hidden stays hidden, bitmap keeps its Glow as a Live Effect
+        {
+            std::unique_ptr<Document> d(fwpng::buildDocument(pv, QVector<QVector<bool>>{{true, true, true}}));
+            QVERIFY(d);
+            const auto &objsOut = d->s.frames[0].layers[0];
+            QCOMPARE(objsOut.size(), 3);
+            QVERIFY(objsOut[0].visible);
+            QVERIFY(!objsOut[1].visible);
+            QCOMPARE(objsOut[2].effects.size(), 1);
+            const QImage img = render::renderFrame(d->s, 0, true).convertToFormat(QImage::Format_ARGB32);
+            QCOMPARE(img.pixel(30, 30), qRgb(40, 40, 40));   // hidden green square not drawn
+            const QRgb g = img.pixel(100 + 1, 50 + 12);      // just left of the white square: glow
+            QVERIFY2(qRed(g) > qGreen(g) + 30, qPrintable(QString("native glow pixel %1").arg(g, 0, 16)));
+        }
+        // flattened import: hidden stays hidden, glow baked into the flattened bitmap pixels
+        {
+            std::unique_ptr<Document> d(fwpng::buildDocument(pv, QVector<QVector<bool>>{{false, false, false}}));
+            QVERIFY(d);
+            const auto &objsOut = d->s.frames[0].layers[0];
+            QCOMPARE(objsOut.size(), 3);
+            QVERIFY(!objsOut[1].visible);
+            QCOMPARE(objsOut[1].type, ObjType::Bitmap);
+            QCOMPARE(objsOut[2].type, ObjType::Bitmap);
+            QVERIFY(objsOut[2].effects.isEmpty());
+            QVERIFY(objsOut[2].rect.width() > 24);   // glow extends the bitmap beyond the 24 px source
+            const QImage img = render::renderFrame(d->s, 0, true).convertToFormat(QImage::Format_ARGB32);
+            QCOMPARE(img.pixel(30, 30), qRgb(40, 40, 40));
+            const QRgb g = img.pixel(100 + 1, 50 + 12);
+            QVERIFY2(qRed(g) > qGreen(g) + 30, qPrintable(QString("flattened glow pixel %1").arg(g, 0, 16)));
+        }
+    }
+
+    void dialogFlatImageButton() {
+        fwpng::FwImportPreview pv = fwpng::previewFireworksPng(makeFixture(false).png, "fixture.png");
+        QVERIFY2(pv.ok, qPrintable(pv.error));
+        {
+            FwImportDialog dlg(pv);
+            QVERIFY(!dlg.importAsFlatImage());
+            QPushButton *flat = dlg.findChild<QPushButton *>(QStringLiteral("fwImportFlatImage"));
+            QVERIFY(flat);
+            QCOMPARE(flat->text(), QString("Import as Flat &Image"));
+            flat->click();
+            QCOMPARE(dlg.result(), int(QDialog::Accepted));
+            QVERIFY(dlg.importAsFlatImage());
+        }
+        {
+            FwImportDialog dlg(pv);
+            QPushButton *imp = nullptr;
+            for (QPushButton *b : dlg.findChildren<QPushButton *>())
+                if (b->text() == QString("&Import")) imp = b;
+            QVERIFY(imp);
+            imp->click();
+            QCOMPARE(dlg.result(), int(QDialog::Accepted));
+            QVERIFY(!dlg.importAsFlatImage());
+        }
+    }
+
+    void dialogMarksHiddenObjects() {
+        // reuse the glow fixture through the preview of hiddenObjectsAndBitmapGlow is not shared;
+        // check the sample-free path: a hidden object row is labelled "(hidden)".
+        fwpng::FwImportPreview pv = fwpng::previewFireworksPng(makeFixture(false).png, "fixture.png");
+        QVERIFY2(pv.ok, qPrintable(pv.error));
+        pv.layers[0].objectPreviews[0].visible = false;
+        FwImportDialog dlg(pv);
+        QTreeWidget *t = dlg.tree();
+        bool found = false;
+        for (int i = 0; i < t->topLevelItemCount(); ++i)
+            for (int c = 0; c < t->topLevelItem(i)->childCount(); ++c)
+                if (t->topLevelItem(i)->child(c)->text(0).endsWith(QString("(hidden)"))) found = true;
+        QVERIFY(found);
     }
 };
 

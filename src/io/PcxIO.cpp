@@ -39,7 +39,7 @@ bool readPcx(const QByteArray &d, ImageSeq &out, QString *err) {
     }
     QVector<QRgb> pal;
     if (bpp == 8 && planes == 1) {
-        if (n >= 769 && p[n - 769] == 0x0C) for (int i = 0; i < 256; ++i) pal << qRgb(p[n - 768 + i * 3], p[n - 767 + i * 3], p[n - 766 + i * 3]);
+        if (n >= 769 && p[n - 769] == 0x0C) for (int i = 0; i < 256; ++i) pal << qRgb(p[n - 768 + qsizetype(i) * 3], p[n - 767 + qsizetype(i) * 3], p[n - 766 + qsizetype(i) * 3]);
         else for (int i = 0; i < 256; ++i) pal << qRgb(i, i, i);   // no palette: greyscale
     } else if (bpp * planes <= 4) {
         const int nc = 1 << (bpp * planes);
@@ -48,7 +48,7 @@ bool readPcx(const QByteArray &d, ImageSeq &out, QString *err) {
         for (int i = 0; i < 48; ++i) if (p[16 + i]) allZero = false;
         for (int i = 0; i < nc; ++i) {
             if (nc == 2 && (allZero || !hdrPal)) pal << (i ? 0xffffffffu : 0xff000000u);
-            else if (hdrPal && !allZero) pal << qRgb(p[16 + i * 3], p[17 + i * 3], p[18 + i * 3]);
+            else if (hdrPal && !allZero) pal << qRgb(p[16 + qsizetype(i) * 3], p[17 + qsizetype(i) * 3], p[18 + qsizetype(i) * 3]);
             else pal << kCga[i % 16];
         }
     }
@@ -58,14 +58,14 @@ bool readPcx(const QByteArray &d, ImageSeq &out, QString *err) {
         QRgb *dst = reinterpret_cast<QRgb *>(img.scanLine(y));
         for (int x = 0; x < w; ++x) {
             if (bpp == 8 && planes >= 3) {
-                const int r = line[x], g = line[bpl + x], b = line[2 * bpl + x], a = planes == 4 ? line[3 * bpl + x] : 255;
+                const int r = line[x], g = line[bpl + x], b = line[qsizetype(2) * bpl + x], a = planes == 4 ? line[qsizetype(3) * bpl + x] : 255;
                 dst[x] = qRgba(r, g, b, a);
             } else if (bpp == 8) dst[x] = pal[line[x]];
             else {
                 int idx = 0;
                 for (int pl = 0; pl < planes; ++pl) {
-                    const uchar *pp = line + pl * bpl;
-                    const int bit = x * bpp;
+                    const uchar *pp = line + qsizetype(pl) * bpl;
+                    const qsizetype bit = qsizetype(x) * bpp;
                     const int v = (pp[bit / 8] >> (8 - bpp - bit % 8)) & ((1 << bpp) - 1);
                     idx |= v << (pl * bpp);
                 }
@@ -110,20 +110,20 @@ bool writePcx(QByteArray &out, const QImage &src, const ExportOptions &o, QStrin
     auto set16 = [&](int off, int v) { hd[off] = uchar(v); hd[off + 1] = uchar(v >> 8); };
     set16(4, 0); set16(6, 0); set16(8, w - 1); set16(10, h - 1); set16(12, 72); set16(14, 72);
     hd[65] = uchar(planes); set16(66, bpl); set16(68, 1);   /* palette info: 1 = colour/BW */ set16(70, w); set16(72, h);
-    QByteArray line(bpl * planes, 0);
+    QByteArray line(qsizetype(bpl) * planes, 0);
     for (int y = 0; y < h; ++y) {
         line.fill(0);
         uchar *l = reinterpret_cast<uchar *>(line.data());
         const QRgb *s = reinterpret_cast<const QRgb *>(img.constScanLine(y));
         for (int x = 0; x < w; ++x) {
-            if (indexed) l[x] = idx[y * w + x];
+            if (indexed) l[x] = idx[qsizetype(y) * w + x];
             else {
-                l[x] = uchar(qRed(s[x])); l[bpl + x] = uchar(qGreen(s[x])); l[2 * bpl + x] = uchar(qBlue(s[x]));
-                if (alpha) l[3 * bpl + x] = uchar(qAlpha(s[x]));
+                l[x] = uchar(qRed(s[x])); l[bpl + x] = uchar(qGreen(s[x])); l[qsizetype(2) * bpl + x] = uchar(qBlue(s[x]));
+                if (alpha) l[qsizetype(3) * bpl + x] = uchar(qAlpha(s[x]));
             }
         }
         // each plane is encoded separately (runs must not cross planes)
-        for (int pl = 0; pl < planes; ++pl) rleLine(out, l + pl * bpl, bpl);
+        for (int pl = 0; pl < planes; ++pl) rleLine(out, l + qsizetype(pl) * bpl, bpl);
     }
     if (indexed) {
         out.append(char(0x0C));

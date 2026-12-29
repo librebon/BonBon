@@ -137,7 +137,7 @@ QByteArray gimpRleDecode(const QByteArray &in, int bpp, int expected) {
     while (i < in.size() && (expected < 0 || out.size() < expected)) {
         const int c = uchar(in[i++]);
         if (c & 128) { const QByteArray px = in.mid(i, bpp); i += bpp; for (int k = 0; k < (c & 127); ++k) out += px; }
-        else { out += in.mid(i, c * bpp); i += c * bpp; }
+        else { out += in.mid(i, qsizetype(c) * bpp); i += c * bpp; }
     }
     return out;
 }
@@ -333,7 +333,7 @@ static bool encodeGimp(const ImageSeq &seqIn, const ExportOptions &o, CHeaderDat
     d.delays << seqIn.frames[0].delayMs;
     const double op = qBound(0, o.chGimpOpacity, 100);
     const int mr = qRed(o.matte.rgb()), mg = qGreen(o.matte.rgb()), mb = qBlue(o.matte.rgb());
-    QByteArray raw(d.stride * d.height, 0);
+    QByteArray raw(qsizetype(d.stride) * d.height, 0);
     QImage dec(d.width, d.height, QImage::Format_ARGB32);
     uchar *p = reinterpret_cast<uchar *>(raw.data());
     for (int y = 0; y < d.height; ++y) {
@@ -437,30 +437,30 @@ bool encodeCHeader(const ImageSeq &seqOrig, const ExportOptions &o, CHeaderData 
     }
     for (int fi = 0; fi < imgs.size(); ++fi) {
         const QImage &im = imgs[fi];
-        QByteArray raw(st * H, 0);
+        QByteArray raw(qsizetype(st) * H, 0);
         QImage dec(W, H, QImage::Format_ARGB32);
         QVector<uchar> mono;
         if (pixel == int(CP::Mono1)) {
-            mono.resize(W * H);
+            mono.resize(qsizetype(W) * H);
             if (o.dither && o.ditherAmount > 0) {
                 const QVector<uchar> m = quant::mapImage(im, {qRgb(0, 0, 0), qRgb(255, 255, 255)}, o.ditherAmount, 0, -1, 0);
-                for (int i = 0; i < W * H; ++i) mono[i] = m[i];
+                for (qsizetype i = 0; i < qsizetype(W) * H; ++i) mono[i] = m[i];
             } else
                 for (int y = 0; y < H; ++y) {
                     const QRgb *s = reinterpret_cast<const QRgb *>(im.constScanLine(y));
-                    for (int x = 0; x < W; ++x) mono[y * W + x] = luma(s[x]) >= 128 ? 1 : 0;
+                    for (int x = 0; x < W; ++x) mono[qsizetype(y) * W + x] = luma(s[x]) >= 128 ? 1 : 0;
                 }
         }
         for (int y = 0; y < H; ++y) {
             const QRgb *s = reinterpret_cast<const QRgb *>(im.constScanLine(y));
             QRgb *dl = reinterpret_cast<QRgb *>(dec.scanLine(y));
-            uchar *row = reinterpret_cast<uchar *>(raw.data()) + y * st;
+            uchar *row = reinterpret_cast<uchar *>(raw.data()) + qsizetype(y) * st;
             for (int x = 0; x < W; ++x) {
                 const QRgb c = s[x];
                 const int r = qRed(c), g = qGreen(c), b = qBlue(c), a = qAlpha(c);
                 auto put16 = [&](quint16 v, bool be) {
-                    if (be) { row[x * 2] = uchar(v >> 8); row[x * 2 + 1] = uchar(v); }
-                    else { row[x * 2] = uchar(v); row[x * 2 + 1] = uchar(v >> 8); }
+                    if (be) { row[qsizetype(x) * 2] = uchar(v >> 8); row[qsizetype(x) * 2 + 1] = uchar(v); }
+                    else { row[qsizetype(x) * 2] = uchar(v); row[qsizetype(x) * 2 + 1] = uchar(v >> 8); }
                 };
                 auto e5 = [](int v) { return (v * 31 + 127) / 255; };
                 auto e6 = [](int v) { return (v * 63 + 127) / 255; };
@@ -473,10 +473,10 @@ bool encodeCHeader(const ImageSeq &seqOrig, const ExportOptions &o, CHeaderData 
                     row[byte] |= uchar(value << shift);
                 };
                 switch (CP(pixel)) {
-                case CP::RGBA8888: row[x * 4] = uchar(r); row[x * 4 + 1] = uchar(g); row[x * 4 + 2] = uchar(b); row[x * 4 + 3] = uchar(a); dl[x] = c; break;
-                case CP::ARGB8888: row[x * 4] = uchar(a); row[x * 4 + 1] = uchar(r); row[x * 4 + 2] = uchar(g); row[x * 4 + 3] = uchar(b); dl[x] = c; break;
-                case CP::BGRA8888: row[x * 4] = uchar(b); row[x * 4 + 1] = uchar(g); row[x * 4 + 2] = uchar(r); row[x * 4 + 3] = uchar(a); dl[x] = c; break;
-                case CP::RGB888: row[x * 3] = uchar(r); row[x * 3 + 1] = uchar(g); row[x * 3 + 2] = uchar(b); dl[x] = qRgb(r, g, b); break;
+                case CP::RGBA8888: row[qsizetype(x) * 4] = uchar(r); row[qsizetype(x) * 4 + 1] = uchar(g); row[qsizetype(x) * 4 + 2] = uchar(b); row[qsizetype(x) * 4 + 3] = uchar(a); dl[x] = c; break;
+                case CP::ARGB8888: row[qsizetype(x) * 4] = uchar(a); row[qsizetype(x) * 4 + 1] = uchar(r); row[qsizetype(x) * 4 + 2] = uchar(g); row[qsizetype(x) * 4 + 3] = uchar(b); dl[x] = c; break;
+                case CP::BGRA8888: row[qsizetype(x) * 4] = uchar(b); row[qsizetype(x) * 4 + 1] = uchar(g); row[qsizetype(x) * 4 + 2] = uchar(r); row[qsizetype(x) * 4 + 3] = uchar(a); dl[x] = c; break;
+                case CP::RGB888: row[qsizetype(x) * 3] = uchar(r); row[qsizetype(x) * 3 + 1] = uchar(g); row[qsizetype(x) * 3 + 2] = uchar(b); dl[x] = qRgb(r, g, b); break;
                 case CP::RGB565LE: case CP::RGB565BE: {
                     const int R = e5(r), G = e6(g), B = e5(b);
                     put16(quint16(R << 11 | G << 5 | B), pixel == int(CP::RGB565BE));
@@ -498,13 +498,13 @@ bool encodeCHeader(const ImageSeq &seqOrig, const ExportOptions &o, CHeaderData 
                 case CP::Grey8: { const int l = luma(c); row[x] = uchar(l); dl[x] = qRgb(l, l, l); break; }
                 case CP::Grey4: { const int l = (luma(c) * 15 + 127) / 255; setSub(4, l); dl[x] = qRgb(l * 17, l * 17, l * 17); break; }
                 case CP::Mono1: {
-                    const int lit = mono[y * W + x];
+                    const int lit = mono[qsizetype(y) * W + x];
                     setSub(1, invert ? 1 - lit : lit);
                     dl[x] = lit ? qRgb(255, 255, 255) : qRgb(0, 0, 0);
                     break;
                 }
-                case CP::Indexed8: { const int i = idx[fi][y * W + x]; row[x] = uchar(i); dl[x] = d.palette.value(i); break; }
-                case CP::Indexed4: { const int i = idx[fi][y * W + x]; setSub(4, i & 15); dl[x] = d.palette.value(i); break; }
+                case CP::Indexed8: { const int i = idx[fi][qsizetype(y) * W + x]; row[x] = uchar(i); dl[x] = d.palette.value(i); break; }
+                case CP::Indexed4: { const int i = idx[fi][qsizetype(y) * W + x]; setSub(4, i & 15); dl[x] = d.palette.value(i); break; }
                 default: break;
                 }
             }

@@ -534,6 +534,7 @@ private slots:
                 VObject b;
                 b.type = ObjType::Bitmap;
                 b.image = src;
+                b.stampInterpolation();
                 b.rect = QRectF(at, src.size());
                 LiveEffect e = LiveEffect::make(EffectType::Offset);
                 e.offsetX = o.x(); e.offsetY = o.y();

@@ -61,6 +61,13 @@
 #include <utility>
 #include <initializer_list>
 
+#ifdef Q_OS_MACOS
+// fonts.qrc is compiled into the static lwui library. Its generated registrar lives in an anonymous
+// namespace, so the linker drops that object from the archive unless something references it;
+// calling qInitResources_fonts() (declared at global scope, outside namespace theme) pulls it in.
+extern int qInitResources_fonts();
+#endif
+
 namespace theme {
 
 // Stylesheet template: @role@ tokens are replaced by the theme's colours, @ARROWS@ by the
@@ -1383,6 +1390,7 @@ void apply(QApplication &app, const QString &idIn, const QColor &accent) {
         static bool loaded = false;
         if (!loaded) {
             loaded = true;
+            qInitResources_fonts();
             if (QFontDatabase::addApplicationFont(QStringLiteral(":/lw-fonts/NotoSans-Regular.ttf")) >= 0) {
                 QFontDatabase::addApplicationFont(QStringLiteral(":/lw-fonts/NotoSans-Bold.ttf"));
                 QFont uiFont = app.font();

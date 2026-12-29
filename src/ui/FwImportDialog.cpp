@@ -4,6 +4,7 @@
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
+#include <QPalette>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QTreeWidget>
@@ -75,7 +76,14 @@ FwImportDialog::FwImportDialog(const fwpng::FwImportPreview &preview, QWidget *p
         for (int oi = cnt - 1; oi >= 0; --oi) {
             const fwpng::FwObjectPreview &op = L.objectPreviews[oi];
             auto *child = new QTreeWidgetItem(item);
-            child->setText(0, op.label);
+            child->setText(0, op.visible ? op.label : tr("%1 (hidden)").arg(op.label));
+            if (!op.visible) {
+                // hidden in Fireworks: dim the row so it is clearly not part of the rendered picture
+                const QBrush dim(palette().brush(QPalette::Disabled, QPalette::Text));
+                child->setForeground(0, dim);
+                child->setForeground(1, dim);
+                child->setToolTip(0, tr("Hidden in Fireworks: imported as a hidden object"));
+            }
             child->setText(1, pct(op.accuracyPercent));
             child->setTextAlignment(1, Qt::AlignRight | Qt::AlignVCenter);
             if (op.comparedAgainstFlattened)
@@ -108,8 +116,13 @@ FwImportDialog::FwImportDialog(const fwpng::FwImportPreview &preview, QWidget *p
 
     auto *bb = new QDialogButtonBox(this);
     QPushButton *imp = bb->addButton(tr("&Import"), QDialogButtonBox::AcceptRole);
+    QPushButton *flat = bb->addButton(tr("Import as Flat &Image"), QDialogButtonBox::AcceptRole);
+    flat->setObjectName(QStringLiteral("fwImportFlatImage"));
+    flat->setToolTip(tr("Open the flattened image stored in the PNG, exactly as a plain PNG (pixel-perfect fallback)"));
     bb->addButton(QDialogButtonBox::Cancel);
     imp->setDefault(true);
+    connect(imp, &QPushButton::clicked, this, [this]() { m_flatImage = false; });
+    connect(flat, &QPushButton::clicked, this, [this]() { m_flatImage = true; });
     connect(bb, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(bb, &QDialogButtonBox::rejected, this, &QDialog::reject);
     lay->addWidget(bb);

@@ -36,7 +36,7 @@ bool readRaw(const QByteArray &d, ImageSeq &out, QString *err) {
             const uchar *s = im->data + qint64(y) * im->width * im->colors;
             QRgb *dd = reinterpret_cast<QRgb *>(q.scanLine(y));
             for (int x = 0; x < im->width; ++x)
-                dd[x] = im->colors == 3 ? qRgb(s[x * 3], s[x * 3 + 1], s[x * 3 + 2]) : qRgb(s[x], s[x], s[x]);
+                dd[x] = im->colors == 3 ? qRgb(s[qsizetype(x) * 3], s[qsizetype(x) * 3 + 1], s[qsizetype(x) * 3 + 2]) : qRgb(s[x], s[x], s[x]);
         }
     } else if (im->type == LIBRAW_IMAGE_JPEG) {
         q.loadFromData(im->data, int(im->data_size), "JPEG");

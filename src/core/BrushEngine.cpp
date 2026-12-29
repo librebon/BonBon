@@ -119,7 +119,7 @@ void Stroke::begin(const QImage &target, const Params &p) {
     m_h = m_base.height();
     m_capW = m_w;
     m_capH = m_h;
-    m_mask = QVector<float>(m_w * m_h, 0.f);
+    m_mask = QVector<float>(qsizetype(m_w) * m_h, 0.f);
     m_p = p;
     // Ink, spacing, flow, aspect and sensitivity come from strokeParams when custom.
     // Size, edge, shape and texture stay on the Params the PI already filled in, so
@@ -183,7 +183,7 @@ void Stroke::reserveCapacity(QSize cap)
     const int capW = qMax(m_capW, ((qMax(qMax(1, cap.width()), m_w) + 255) / 256) * 256);
     const int capH = qMax(m_capH, ((qMax(qMax(1, cap.height()), m_h) + 255) / 256) * 256);
     if (m_base.width() >= capW && m_base.height() >= capH
-        && m_mask.capacity() >= capW * capH) {
+        && m_mask.capacity() >= qsizetype(capW) * capH) {
         m_capW = qMax(m_capW, capW);
         m_capH = qMax(m_capH, capH);
         return;
@@ -199,8 +199,8 @@ void Stroke::reserveCapacity(QSize cap)
         }
         m_base = nb;
     }
-    if (m_mask.capacity() < capW * capH)
-        m_mask.reserve(capW * capH);
+    if (m_mask.capacity() < qsizetype(capW) * capH)
+        m_mask.reserve(qsizetype(capW) * capH);
     if (!m_enginePaint.isNull()
         && (m_enginePaint.width() < capW || m_enginePaint.height() < capH)) {
         QImage np(capW, capH, QImage::Format_ARGB32_Premultiplied);
@@ -228,15 +228,15 @@ void Stroke::grow(QPoint shift, QSize size) {
             m_enginePathBounds.translate(shift.x(), shift.y());
     };
     auto copyMask = [&](QVector<float> &nm, int dw, int dh) {
-        nm = QVector<float>(dw * dh, 0.f);
+        nm = QVector<float>(qsizetype(dw) * dh, 0.f);
         const int x0 = qMax(0, -shift.x());
         const int n = qMin(m_w - x0, dw - (x0 + shift.x()));
         if (n <= 0) return;
         for (int y = 0; y < m_h; ++y) {
             const int ny = y + shift.y();
             if (ny < 0 || ny >= dh) continue;
-            memcpy(nm.data() + ny * dw + (x0 + shift.x()),
-                   m_mask.constData() + y * m_w + x0, size_t(n) * sizeof(float));
+            memcpy(nm.data() + qsizetype(ny) * dw + (x0 + shift.x()),
+                   m_mask.constData() + qsizetype(y) * m_w + x0, size_t(n) * sizeof(float));
         }
     };
     const bool fits = shift.x() >= 0 && shift.y() >= 0
@@ -279,16 +279,16 @@ void Stroke::grow(QPoint shift, QSize size) {
         // when the width changes or the origin shifts.
         if (shift.isNull() && nw >= m_w && nh >= m_h) {
             if (nw == m_w) {
-                if (m_mask.capacity() < nw * nh)
-                    m_mask.reserve(qMax(nw * nh, m_capW * m_capH));
-                m_mask.resize(nw * nh);
+                if (m_mask.capacity() < qsizetype(nw) * nh)
+                    m_mask.reserve(qMax(qsizetype(nw) * nh, qsizetype(m_capW) * m_capH));
+                m_mask.resize(qsizetype(nw) * nh);
             } else {
                 QVector<float> nm;
-                nm.reserve(qMax(nw * nh, m_capW * m_capH));
-                nm.resize(nw * nh);
+                nm.reserve(qMax(qsizetype(nw) * nh, qsizetype(m_capW) * m_capH));
+                nm.resize(qsizetype(nw) * nh);
                 nm.fill(0.f);
                 for (int y = 0; y < m_h; ++y)
-                    memcpy(nm.data() + y * nw, m_mask.constData() + y * m_w,
+                    memcpy(nm.data() + qsizetype(y) * nw, m_mask.constData() + qsizetype(y) * m_w,
                            size_t(m_w) * sizeof(float));
                 m_mask = std::move(nm);
             }
@@ -314,8 +314,8 @@ void Stroke::grow(QPoint shift, QSize size) {
     }
     QVector<float> nm;
     copyMask(nm, nw, nh);
-    if (nm.capacity() < capW * capH)
-        nm.reserve(capW * capH);
+    if (nm.capacity() < qsizetype(capW) * capH)
+        nm.reserve(qsizetype(capW) * capH);
     m_base = nb;
     m_mask = std::move(nm);
     m_w = nw;
@@ -435,7 +435,7 @@ void Stroke::dab(QPointF c, QRect *dirty, const tablet::Sample &s) {
     const double nib = m_p.tilt ? tablet::nibAngle(s, defaultNib) : defaultNib;
     const double ca = std::cos(nib), sa = std::sin(nib);
     for (int y = R.top(); y <= R.bottom(); ++y) {
-        float *m = m_mask.data() + y * m_w;
+        float *m = m_mask.data() + qsizetype(y) * m_w;
         for (int x = R.left(); x <= R.right(); ++x) {
             double dx = x + 0.5 - c.x(), dy = y + 0.5 - c.y();
             double d;
@@ -484,7 +484,7 @@ void Stroke::pencilLine(QPointF a, QPointF b, QRect *dirty, int n) {
         p.end();
         for (int y = 0; y < R.height(); ++y) {
             const uchar *sl = s.constScanLine(y);
-            float *m = m_mask.data() + (R.top() + y) * m_w + R.left();
+            float *m = m_mask.data() + qsizetype(R.top() + y) * m_w + R.left();
             for (int x = 0; x < R.width(); ++x) m[x] = qMax(m[x], sl[x] / 255.f);
         }
         *dirty |= R;
@@ -499,7 +499,7 @@ void Stroke::pencilLine(QPointF a, QPointF b, QRect *dirty, int n) {
     for (;;) {
         const QRect sq = QRect(p0.x() - off, p0.y() - off, n, n).intersected(QRect(0, 0, m_w, m_h));
         for (int y = sq.top(); y <= sq.bottom(); ++y)
-            for (int x = sq.left(); x <= sq.right(); ++x) m_mask[y * m_w + x] = 1.f;
+            for (int x = sq.left(); x <= sq.right(); ++x) m_mask[qsizetype(y) * m_w + x] = 1.f;
         if (!sq.isEmpty()) *dirty |= sq;
         if (p0 == p1) break;
         const int e2 = 2 * err;
@@ -913,7 +913,7 @@ void Stroke::copyStroke(QImage &layer, const QRect &rIn, bool replace) const
     const QColor c = m_p.erase ? QColor(Qt::black) : m_p.color;
     for (int y = r.top(); y <= r.bottom(); ++y) {
         QRgb *l = reinterpret_cast<QRgb *>(layer.scanLine(y)) + r.left();
-        const float *m = m_mask.constData() + y * m_w + r.left();
+        const float *m = m_mask.constData() + qsizetype(y) * m_w + r.left();
         const uchar *cl = m_clip.isNull() ? nullptr : m_clip.constScanLine(y) + r.left();
         for (int x = 0; x < r.width(); ++x) {
             double a = m[x] * k * c.alphaF();
@@ -1227,7 +1227,7 @@ void Stroke::composite(QImage &target, const QRect &rIn) {
     for (int y = 0; y < r.height(); ++y) {
         QRgb *l = reinterpret_cast<QRgb *>(layer.scanLine(y));
         const int ty = r.top() + y;
-        const float *m = m_mask.constData() + ty * m_w + r.left();
+        const float *m = m_mask.constData() + qsizetype(ty) * m_w + r.left();
         const uchar *cl = m_clip.isNull() ? nullptr : m_clip.constScanLine(ty) + r.left();
         for (int x = 0; x < r.width(); ++x) {
             double a = m[x] * k * c.alphaF();
@@ -1274,7 +1274,7 @@ void fillMask(QImage &img, const QImage &mask, const QColor &c, int opacity, Ble
     for (int y = 0; y < qMin(m.height(), img.height()); ++y) {
         const uchar *sl = m.constScanLine(y);
         for (int x = 0; x < qMin(m.width(), img.width()); ++x)
-            if (sl[x]) { s.m_mask[y * s.m_w + x] = sl[x] / 255.f; box |= QRect(x, y, 1, 1); }
+            if (sl[x]) { s.m_mask[qsizetype(y) * s.m_w + x] = sl[x] / 255.f; box |= QRect(x, y, 1, 1); }
     }
     s.composite(img, box);
 }

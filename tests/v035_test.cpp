@@ -66,6 +66,7 @@ class V035 : public QObject {
         VObject o;
         o.type = ObjType::Bitmap;
         o.image = height;
+        o.stampInterpolation();
         o.rect = QRectF(10, 7, height.width(), height.height());
         o.effects << e;
         QRect area;

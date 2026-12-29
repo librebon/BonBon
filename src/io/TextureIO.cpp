@@ -91,7 +91,7 @@ bool decodeSurface(TF f, const Masks &m, const uchar *p, int w, int h, QImage &i
                         const int px = bx * 4 + x, py = by * 4 + y;
                         if (px >= w || py >= h) continue;
                         float *o = hdr.rgba.data() + (qsizetype(py) * w + px) * 4;
-                        o[0] = blk[(y * 4 + x) * 3]; o[1] = blk[(y * 4 + x) * 3 + 1]; o[2] = blk[(y * 4 + x) * 3 + 2];
+                        o[0] = blk[qsizetype(y * 4 + x) * 3]; o[1] = blk[qsizetype(y * 4 + x) * 3 + 1]; o[2] = blk[qsizetype(y * 4 + x) * 3 + 2];
                     }
                 }
             return true;
@@ -126,24 +126,24 @@ bool decodeSurface(TF f, const Masks &m, const uchar *p, int w, int h, QImage &i
                 case TF::BC7: bcdec_bc7(s, blk, 16); break;
                 case TF::BC4U: case TF::BC4S: {
                     uchar r[16]; bcdec_bc4(s, r, 4, f == TF::BC4S);
-                    for (int i = 0; i < 16; ++i) { int v = f == TF::BC4S ? (int(static_cast<signed char>(r[i])) + 127) * 255 / 254 : r[i]; blk[i * 4] = blk[i * 4 + 1] = blk[i * 4 + 2] = uchar(v); }
+                    for (int i = 0; i < 16; ++i) { int v = f == TF::BC4S ? (int(static_cast<signed char>(r[i])) + 127) * 255 / 254 : r[i]; blk[qsizetype(i) * 4] = blk[qsizetype(i) * 4 + 1] = blk[qsizetype(i) * 4 + 2] = uchar(v); }
                     break;
                 }
                 default: {   // BC5: RG normal map, reconstruct B = z
                     uchar rg[32]; bcdec_bc5(s, rg, 8, f == TF::BC5S);
                     for (int i = 0; i < 16; ++i) {
-                        int r = rg[i * 2], g = rg[i * 2 + 1];
+                        int r = rg[qsizetype(i) * 2], g = rg[qsizetype(i) * 2 + 1];
                         if (f == TF::BC5S) { r = (int(static_cast<signed char>(r)) + 127) * 255 / 254; g = (int(static_cast<signed char>(g)) + 127) * 255 / 254; }
                         const double nx = r / 127.5 - 1, ny = g / 127.5 - 1;
                         const double nz = std::sqrt(qMax(0.0, 1 - nx * nx - ny * ny));
-                        blk[i * 4] = uchar(r); blk[i * 4 + 1] = uchar(g); blk[i * 4 + 2] = uchar(qBound(0.0, (nz + 1) * 127.5, 255.0));
+                        blk[qsizetype(i) * 4] = uchar(r); blk[qsizetype(i) * 4 + 1] = uchar(g); blk[qsizetype(i) * 4 + 2] = uchar(qBound(0.0, (nz + 1) * 127.5, 255.0));
                     }
                 }
                 }
                 for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) {
                     const int px = bx * 4 + x, py = by * 4 + y;
                     if (px >= w || py >= h) continue;
-                    const uchar *c = blk + (y * 4 + x) * 4;
+                    const uchar *c = blk + qsizetype(y * 4 + x) * 4;
                     reinterpret_cast<QRgb *>(img.scanLine(py))[px] = qRgba(c[0], c[1], c[2], c[3]);
                 }
             }
@@ -374,7 +374,7 @@ QByteArray encodeSurface(const QImage &img, int fmt) {   // 0 BGRA8 (DDS) / RGBA
         for (int bx = 0; bx < bw; ++bx) {
             for (int y = 0; y < 4; ++y) for (int x = 0; x < 4; ++x) {
                 const int px = qMin(bx * 4 + x, w - 1), py = qMin(by * 4 + y, h - 1);   // clamp-pad partial blocks
-                blk[y * 4 + x] = reinterpret_cast<const QRgb *>(img.constScanLine(py))[px];
+                blk[qsizetype(y) * 4 + x] = reinterpret_cast<const QRgb *>(img.constScanLine(py))[px];
             }
             uchar *o = reinterpret_cast<uchar *>(out.data()) + (qsizetype(by) * bw + bx) * bb;
             if (fmt == 1) encodeColorBlock(blk, o, true);

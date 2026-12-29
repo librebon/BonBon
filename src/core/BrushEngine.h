@@ -136,7 +136,7 @@ public:
     // dab engine or stroke::paint according to the tip, same as a live stroke.
     QRect strokePath(const QPainterPath &path);
     QRect engineDirty() const { return m_engineDirty; }
-    float maskAt(int x, int y) const { return m_mask[y * m_w + x]; }
+    float maskAt(int x, int y) const { return m_mask[qsizetype(y) * m_w + x]; }
 private:
     friend void fillMask(QImage &, const QImage &, const QColor &, int, BlendMode, const QString &, int, bool);
     void dab(QPointF c, QRect *dirty, const tablet::Sample &s);

@@ -24,6 +24,8 @@ struct FwObjectPreview {
     double accuracyPercent = 100; // 0..100, always a real pixel comparison against Fireworks pixels
     bool comparedAgainstFlattened = false; // scored against the flattened IDAT image (no mkBT pixels)
     bool rendered = true;         // false for objects that never become pixels (slices / hotspots)
+    bool visible = true;          // the object's own Fireworks visibility (VIS); hidden objects are imported hidden
+    bool cachedPixelsPreEffect = false; // bitmap whose cached mkBT pixels do not include its Live Effects
 };
 
 struct FwLayerPreview {

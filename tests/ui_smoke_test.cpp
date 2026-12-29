@@ -5814,6 +5814,7 @@ private slots:
         o.id = d->newId();
         o.type = ObjType::Bitmap;
         o.name = QStringLiteral("Bitmap");
+        o.stampInterpolation();
         o.image = QImage(160, 80, QImage::Format_ARGB32_Premultiplied);
         for (int y = 0; y < 80; ++y)
             for (int x = 0; x < 160; ++x) {
@@ -5876,6 +5877,7 @@ private slots:
             VObject o;
             o.id = d->newId();
             o.type = ObjType::Bitmap;
+            o.stampInterpolation();
             o.name = QStringLiteral("Bitmap");
             o.image = QImage(px, QImage::Format_ARGB32_Premultiplied);
             o.image.fill(qRgb(200, 60, 30));
@@ -5978,6 +5980,7 @@ private slots:
         VObject o;
         o.id = d->newId();
         o.type = ObjType::Bitmap;
+        o.stampInterpolation();
         o.name = QStringLiteral("Bitmap");
         o.image = QImage(100, 100, QImage::Format_ARGB32_Premultiplied);
         for (int y = 0; y < 100; ++y)

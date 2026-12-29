@@ -237,7 +237,7 @@ QImage sharpenChroma(const QImage &src) {
     for (int y = 0; y < h; ++y) {
         const uchar *s = src.constScanLine(y);
         for (int x = 0; x < w; ++x) {
-            const float r = s[x * 3], g = s[x * 3 + 1], b = s[x * 3 + 2];
+            const float r = s[qsizetype(x) * 3], g = s[qsizetype(x) * 3 + 1], b = s[qsizetype(x) * 3 + 2];
             const size_t i = size_t(y) * w + x;
             Y[i] = 0.299f * r + 0.587f * g + 0.114f * b;
             Cb[i] = -0.168736f * r - 0.331264f * g + 0.5f * b;
@@ -264,9 +264,9 @@ QImage sharpenChroma(const QImage &src) {
         for (int x = 0; x < w; ++x) {
             const size_t i = size_t(y) * w + x;
             auto c8 = [](float v) { return uchar(qBound(0, int(std::lround(v)), 255)); };
-            d[x * 3] = c8(Y[i] + 1.402f * Cr[i]);
-            d[x * 3 + 1] = c8(Y[i] - 0.344136f * Cb[i] - 0.714136f * Cr[i]);
-            d[x * 3 + 2] = c8(Y[i] + 1.772f * Cb[i]);
+            d[qsizetype(x) * 3] = c8(Y[i] + 1.402f * Cr[i]);
+            d[qsizetype(x) * 3 + 1] = c8(Y[i] - 0.344136f * Cb[i] - 0.714136f * Cr[i]);
+            d[qsizetype(x) * 3 + 2] = c8(Y[i] + 1.772f * Cb[i]);
         }
     }
     return out;
@@ -349,13 +349,13 @@ static QImage smoothImage(const QImage &src, int level) {
             const uchar *r = img.constScanLine(y); uchar *d = tmp.scanLine(y);
             for (int x = 0; x < w; ++x) {
                 const int xl = qMax(0, x - 1), xr = qMin(w - 1, x + 1);
-                for (int c = 0; c < 3; ++c) d[x * 3 + c] = uchar((r[xl * 3 + c] + 2 * r[x * 3 + c] + r[xr * 3 + c] + 2) / 4);
+                for (int c = 0; c < 3; ++c) d[qsizetype(x) * 3 + c] = uchar((r[qsizetype(xl) * 3 + c] + 2 * r[qsizetype(x) * 3 + c] + r[qsizetype(xr) * 3 + c] + 2) / 4);
             }
         }
         for (int y = 0; y < h; ++y) {                    // vertical + blend
             const uchar *u = tmp.constScanLine(qMax(0, y - 1)), *m = tmp.constScanLine(y), *b = tmp.constScanLine(qMin(h - 1, y + 1));
             const uchar *o = img.constScanLine(y); uchar *d = out.scanLine(y);
-            for (int i = 0; i < w * 3; ++i) {
+            for (qsizetype i = 0; i < qsizetype(w) * 3; ++i) {
                 const int bl = (u[i] + 2 * m[i] + b[i] + 2) / 4;
                 d[i] = uchar((o[i] * (256 - mix) + bl * mix + 128) >> 8);
             }

@@ -9,6 +9,7 @@
 // Export: RGB or RGBA (unassociated alpha), 8 or 16 bits per channel, None/LZW/Deflate/PackBits,
 // one page per frame.
 #include "Codecs.h"
+#include "TiffSamples.h"
 #include <tiffio.h>
 #include <QTransform>
 #include <algorithm>
@@ -164,28 +165,23 @@ bool readPage(TIFF *tif, QImage &img, MemIO &m, QString *err) {
     const tmsize_t lineSize = TIFFScanlineSize(tif);
     std::vector<uint8_t> line(size_t(lineSize > 0 ? lineSize : 1));
     const bool isPal = photo == PHOTOMETRIC_PALETTE;
-    auto sampleAt = [&](const uint8_t *buf, size_t idx) -> float {
-        double v;
-        if (fltOk) v = reinterpret_cast<const float *>(buf)[idx];
-        else if (bps == 8) v = buf[idx];
-        else if (bps == 16) v = reinterpret_cast<const uint16_t *>(buf)[idx];
-        else v = reinterpret_cast<const uint32_t *>(buf)[idx];
-        return float(isPal ? v : v / maxv);
-    };
+    codec::TiffSampleRow samples(bps, fltOk, isPal, maxv, line.size());
     auto readErr = [&] { codec::setErr(err, m.lastError.isEmpty() ? QStringLiteral("TIFF read error") : m.lastError); return false; };
     if (planar == PLANARCONFIG_CONTIG) {
         for (uint32_t y = 0; y < h; ++y) {
             if (TIFFReadScanline(tif, line.data(), y, 0) < 0) return readErr();
+            samples.load(line.data());
             float *d = px.data() + size_t(y) * w * used;
             for (uint32_t x = 0; x < w; ++x)
-                for (int c = 0; c < used; ++c) d[x * used + c] = sampleAt(line.data(), size_t(x) * spp + c);
+                for (int c = 0; c < used; ++c) d[qsizetype(x) * used + c] = samples.at(size_t(x) * spp + c);
         }
     } else {
         for (int c = 0; c < used; ++c)
             for (uint32_t y = 0; y < h; ++y) {
                 if (TIFFReadScanline(tif, line.data(), y, uint16_t(c)) < 0) return readErr();
+                samples.load(line.data());
                 float *d = px.data() + size_t(y) * w * used;
-                for (uint32_t x = 0; x < w; ++x) d[x * used + c] = sampleAt(line.data(), x);
+                for (uint32_t x = 0; x < w; ++x) d[qsizetype(x) * used + c] = samples.at(x);
             }
     }
 

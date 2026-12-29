@@ -1,6 +1,5 @@
 #include "FireworksPngIO.h"
 #include "core/Render.h"
-#include "core/PixelEdit.h"
 #include <QBuffer>
 #include <QHash>
 #include <QPainter>
@@ -157,11 +156,11 @@ private:
             if (m_p + 2 > m_d.size()) return fail("truncated string");
             const int len = (uchar(m_d.at(m_p)) << 8) | uchar(m_d.at(m_p + 1));
             m_p += 2;
-            if (m_p + 2 * len + 1 > m_d.size()) return fail("truncated string");
+            if (m_p + qsizetype(2) * len + 1 > m_d.size()) return fail("truncated string");
             n.s.resize(len);
             for (int k = 0; k < len; ++k)
-                n.s[k] = QChar(ushort((uchar(m_d.at(m_p + 2 * k)) << 8) | uchar(m_d.at(m_p + 2 * k + 1))));
-            m_p += 2 * len;
+                n.s[k] = QChar(ushort((uchar(m_d.at(m_p + qsizetype(2) * k)) << 8) | uchar(m_d.at(m_p + qsizetype(2) * k + 1))));
+            m_p += qsizetype(2) * len;
             if (m_d.at(m_p) != '}') return fail("unterminated string");
             ++m_p;
             return true;
@@ -229,10 +228,10 @@ static QImage assembleImage(const Node &img, const Tiles &tiles, bool *ok) {
     out.fill(Qt::transparent);
     const int cols = int((w + tsz - 1) / tsz);
     const int rows = int((h + tsz - 1) / tsz);
-    if (til->kids.size() < cols * rows) {
+    if (til->kids.size() < qsizetype(cols) * rows) {
         // tolerate short lists: missing tiles stay transparent
     }
-    for (int i = 0; i < til->kids.size() && i < cols * rows; ++i) {
+    for (int i = 0; i < til->kids.size() && i < qsizetype(cols) * rows; ++i) {
         const Node &e = til->kids[i];
         const int tx = (i % cols) * int(tsz), ty = (i / cols) * int(tsz);
         const int cw = int(qMin<qint64>(tsz, w - tx)), chh = int(qMin<qint64>(tsz, h - ty));
@@ -289,6 +288,7 @@ struct ObjResult {
     QImage pixels;       // straight ARGB32
     QPoint pixelPos;
     QByteArray fwType;   // mkTS node name (IMG, TXT, PTH, GRP, URL, ...)
+    bool visible = true; // the object's own VIS flag (absent = visible)
 };
 
 static BlendMode blendFromFw(qint64 v);
@@ -730,7 +730,7 @@ static void importText(const Node &obj, const Tiles &tiles, ObjResult &res, QStr
     }
 }
 
-static void importBitmap(const Node &img, const Tiles &tiles, ObjResult &res) {
+static void importBitmap(const Node &img, const Tiles &tiles, ObjResult &res, QStringList &notes) {
     bool ok = false;
     QImage px = assembleImage(img, tiles, &ok);
     if (!ok) return;
@@ -741,6 +741,8 @@ static void importBitmap(const Node &img, const Tiles &tiles, ObjResult &res) {
     o.rect = QRectF(x, y, px.width(), px.height());
     o.fillOn = o.strokeOn = false;
     applyBlendOpacity(img, o);
+    // Bitmap IMG nodes store the pre-effect pixels; Live Effects (e.g. Glow) live in EFL.
+    applyEffects(img, o, notes);
     o.ensureInterpolationStamped();
     res.native = o;
     res.hasNative = true;
@@ -869,18 +871,21 @@ static void importGroup(const Node &obj, const Tiles &tiles, ObjResult &res, QSt
 
 static void importAny(const Node &o, const Tiles &tiles, ObjResult &res, QStringList &notes) {
     res.fwType = o.name;
-    if (o.name == "IMG") importBitmap(o, tiles, res);
+    res.visible = o.boolean("VIS", true);   // hidden objects carry VIS b 0
+    if (o.name == "IMG") importBitmap(o, tiles, res, notes);
     else if (o.name == "TXT") importText(o, tiles, res, notes);
     else if (o.name == "PTH") importPath(o, res, notes);
     else if (o.name == "GRP") importGroup(o, tiles, res, notes);
     else if (o.name == "URL") importUrl(o, res);
     else {
         if (const Node *img = o.child("IMG")) {
-            importBitmap(*img, tiles, res);
+            importBitmap(*img, tiles, res, notes);
             if (res.hasNative) res.native.name = QString::fromLatin1(o.name);
         }
         notes << QStringLiteral("Object type %1 imported as its cached pixels").arg(QString::fromLatin1(o.name));
+        if (res.hasNative && o.has("EFL") && res.native.effects.isEmpty()) applyEffects(o, res.native, notes);
     }
+    if (res.hasNative) res.native.visible = res.visible;
 }
 
 static QString kindOf(const ObjResult &r) {
@@ -920,6 +925,21 @@ static void describeObject(const ObjResult &r, FwObjectPreview &op) {
 }
 
 static void scoreAccuracy(FwImportPreview &pv);
+
+static bool hasEnabledEffects(const VObject &o) {
+    for (const LiveEffect &e : o.effects) if (e.enabled) return true;
+    if (o.type == ObjType::Group) {
+        for (const VObject &c : o.children) if (hasEnabledEffects(c)) return true;
+        for (const VObject &m : o.maskObj) if (hasEnabledEffects(m)) return true;
+    }
+    return false;
+}
+
+// A bitmap IMG node's mkBT tiles are the bitmap's own pixels, before its Live Effects (EFL);
+// text objects cache their rendered (post-effect) pixels in their IMG child.
+static bool preEffectCache(const ObjResult &r) {
+    return r.hasPixels && r.fwType == "IMG" && r.hasNative && hasEnabledEffects(r.native);
+}
 
 // ------------------------------------------------------------------ preview
 FwImportPreview previewFireworksPng(const QByteArray &png, const QString &fileName) {
@@ -1004,11 +1024,14 @@ FwImportPreview previewFireworksPng(const QByteArray &png, const QString &fileNa
         orig.fill(Qt::transparent);
         for (int i = int(objs.size()) - 1; i >= 0; --i) {
             const ObjResult &r = objs[i];
-            if (r.hasPixels) {
+            if (!r.visible) continue;   // hidden objects are not part of Fireworks' rendered layer
+            if (r.hasPixels && !preEffectCache(r)) {
                 blitStraight(orig, r.pixels, r.pixelPos.x(), r.pixelPos.y());
             } else if (r.hasNative) {
                 QPainter p(&orig);
                 render::drawObject(p, r.native, canvas);
+            } else if (r.hasPixels) {
+                blitStraight(orig, r.pixels, r.pixelPos.x(), r.pixelPos.y());
             }
         }
         L.original = orig;
@@ -1019,6 +1042,8 @@ FwImportPreview previewFireworksPng(const QByteArray &png, const QString &fileNa
             FwObjectPreview op;
             op.hasCachedPixels = r.hasPixels;
             op.hasNative = r.hasNative;
+            op.visible = r.visible;
+            op.cachedPixelsPreEffect = preEffectCache(r);
             if (r.hasNative) {
                 op.native = r.native;
                 recomputeBounds(op.native);
@@ -1070,7 +1095,8 @@ static QImage compositeDocument(const FwImportPreview &pv, int nativeLayer) {
         if (L.web) continue;
         if (!L.visible && li != nativeLayer) continue;
         for (const FwObjectPreview &op : L.objectPreviews) {
-            if (li != nativeLayer && op.hasCachedPixels) {
+            if (!op.visible) continue;
+            if (li != nativeLayer && op.hasCachedPixels && !op.cachedPixelsPreEffect) {
                 blitStraight(doc, op.cachedPixels, op.cachedPos.x(), op.cachedPos.y());
             } else if (op.hasNative) {
                 QPainter p(&doc);
@@ -1104,10 +1130,25 @@ static void scoreAccuracy(FwImportPreview &pv) {
     for (int li = 0; li < pv.layers.size(); ++li) {
         FwLayerPreview &L = pv.layers[li];
         bool layerUncached = false;
+        bool layerPreEffect = false;
         for (FwObjectPreview &op : L.objectPreviews) {
-            const QImage objRender = op.hasNative ? renderOne(op.native, pv) : blankCanvas(pv);
+            VObject shown = op.native;
+            shown.visible = true;   // score a hidden object against its own pixels
+            const QImage objRender = op.hasNative ? renderOne(shown, pv) : blankCanvas(pv);
             QRect objBounds = alphaBounds(objRender);
-            if (op.hasCachedPixels) {
+            if (!op.visible) {
+                // hidden in Fireworks: compare only against its own cached pixels (it is not in IDAT)
+                op.comparedAgainstFlattened = false;
+                if (op.hasCachedPixels) {
+                    QImage c = blankCanvas(pv);
+                    blitStraight(c, op.cachedPixels, op.cachedPos.x(), op.cachedPos.y());
+                    op.rendered = true;
+                    op.accuracyPercent = imageAccuracy(c, objRender);
+                } else {
+                    op.rendered = false;
+                    op.accuracyPercent = 100.0;
+                }
+            } else if (op.hasCachedPixels && !op.cachedPixelsPreEffect) {
                 QImage c = blankCanvas(pv);
                 blitStraight(c, op.cachedPixels, op.cachedPos.x(), op.cachedPos.y());
                 op.rendered = true;
@@ -1120,7 +1161,8 @@ static void scoreAccuracy(FwImportPreview &pv) {
                 op.accuracyPercent = 100.0;
             } else {
                 op.rendered = true;
-                layerUncached = true;
+                if (op.cachedPixelsPreEffect) layerPreEffect = true;
+                else layerUncached = true;
                 op.comparedAgainstFlattened = haveFlat;
                 if (haveFlat) {
                     if (fwComposite.isNull()) fwComposite = compositeDocument(pv, -1);
@@ -1130,7 +1172,7 @@ static void scoreAccuracy(FwImportPreview &pv) {
                 }
             }
         }
-        if (layerUncached && haveFlat) {
+        if ((layerUncached || layerPreEffect) && haveFlat) {
             const QRect lb = alphaBounds(L.native) | alphaBounds(L.original);
             L.comparedAgainstFlattened = true;
             if (lb.isEmpty()) {
@@ -1157,10 +1199,22 @@ static void assignIds(Document *d, VObject &o) {
 static bool objectBitmap(const FwObjectPreview &op, const FwImportPreview &pv, VObject &out) {
     QImage canvas(pv.width, pv.height, QImage::Format_ARGB32_Premultiplied);
     canvas.fill(Qt::transparent);
-    if (op.hasCachedPixels) blitStraight(canvas, op.cachedPixels, op.cachedPos.x(), op.cachedPos.y());
+    if (op.hasCachedPixels && op.cachedPixelsPreEffect && op.hasNative) {
+        // Bitmap tiles are pre-effect: bake the object's Live Effects (Glow, shadows, ...) into the
+        // flattened pixels. Opacity and blend mode stay on the bitmap object.
+        QRect area;
+        const QImage fx = render::renderObject(op.native, &area, QRect());
+        if (!fx.isNull()) {
+            QPainter p(&canvas);
+            p.drawImage(area.topLeft() - canvas.rect().topLeft(), fx);
+            p.end();
+        }
+    } else if (op.hasCachedPixels) blitStraight(canvas, op.cachedPixels, op.cachedPos.x(), op.cachedPos.y());
     else if (op.hasNative) {
+        VObject shown = op.native;
+        shown.visible = true;   // a hidden object still keeps its pixels (imported hidden)
         QPainter p(&canvas);
-        render::drawObject(p, op.native, QRect(0, 0, pv.width, pv.height));
+        render::drawObject(p, shown, QRect(0, 0, pv.width, pv.height));
         p.end();
     }
     const QRect b = alphaBounds(canvas);
@@ -1171,6 +1225,12 @@ static bool objectBitmap(const FwObjectPreview &op, const FwImportPreview &pv, V
     out.image = canvas.copy(b).convertToFormat(QImage::Format_ARGB32_Premultiplied);
     out.rect = QRectF(b);
     out.fillOn = out.strokeOn = false;
+    out.visible = op.visible;
+    if (op.hasNative && (op.hasCachedPixels)) {
+        // cached pixels do not include the object's opacity / blend mode
+        out.opacity = op.native.opacity;
+        out.blend = op.native.blend;
+    }
     out.ensureInterpolationStamped();
     return true;
 }

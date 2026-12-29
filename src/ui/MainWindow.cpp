@@ -2172,7 +2172,9 @@ bool MainWindow::openFile(const QString &path) {
             if (pv.ok && !pv.layers.isEmpty()) {
                 FwImportDialog dlg(pv, this);
                 if (dlg.exec() != QDialog::Accepted) cancelled = true;
-                else {
+                else if (dlg.importAsFlatImage()) {
+                    // "Import as Flat Image": fall through to the plain PNG open path (the IDAT image)
+                } else {
                     doc = fwpng::buildDocument(pv, dlg.importObjectAsNative());
                     for (const fwpng::FwLayerPreview &L : pv.layers) notes << L.notes;
                     notes.removeDuplicates();

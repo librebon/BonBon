@@ -68,7 +68,7 @@ bool readGif(const QByteArray &d, ImageSeq &out, QString *err) {
                 for (int x = 0; x < fw; ++x) {
                     int cx = fx + x;
                     if (cx < 0 || cx >= W) continue;
-                    int idx = si->RasterBits[y * fw + x];
+                    int idx = si->RasterBits[qsizetype(y) * fw + x];
                     if (idx == gcb.TransparentColor || idx >= cm->ColorCount) continue;
                     GifColorType c = cm->Colors[idx];
                     row[cx] = qRgba(c.Red, c.Green, c.Blue, 255);
@@ -149,7 +149,7 @@ bool writeGif(QByteArray &out, const ImageSeq &seq, const ExportOptions &o, QStr
         if (!ok) break;
         QVector<uchar> idx = quant::mapImage(imgs[i], pal, o.dither ? o.ditherAmount : 0, o.loss, anyTransparent ? 0 : -1, offset);
         ok = EGifPutImageDesc(g, 0, 0, W, H, false, nullptr) == GIF_OK;
-        for (int y = 0; ok && y < H; ++y) ok = EGifPutLine(g, idx.data() + y * W, W) == GIF_OK;
+        for (int y = 0; ok && y < H; ++y) ok = EGifPutLine(g, idx.data() + qsizetype(y) * W, W) == GIF_OK;
     }
     int gerr = g->Error;
     if (EGifCloseFile(g, &e) != GIF_OK) ok = false;

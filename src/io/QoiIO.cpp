@@ -56,7 +56,7 @@ bool writeQoi(QByteArray &out, const QImage &src, const ExportOptions &o, QStrin
     const QImage img = alpha ? src.convertToFormat(QImage::Format_ARGB32) : flatten(src, o.matte);
     const int w = img.width(), h = img.height();
     out.clear();
-    out.reserve(14 + w * h * 2 + 8);
+    out.reserve(14 + qsizetype(w) * h * 2 + 8);
     auto put32 = [&](quint32 v) { out.append(char(v >> 24)); out.append(char(v >> 16)); out.append(char(v >> 8)); out.append(char(v)); };
     out.append("qoif", 4);
     put32(quint32(w)); put32(quint32(h));

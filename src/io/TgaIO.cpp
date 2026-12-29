@@ -174,7 +174,7 @@ bool writeTga(QByteArray &out, const QImage &src, const ExportOptions &o, QStrin
     const QImage img = o.alpha ? src.convertToFormat(QImage::Format_ARGB32) : flatten(src, o.matte);
     const int w = img.width(), h = img.height(), bpp = o.alpha ? 4 : 3;
     out.clear();
-    out.reserve(18 + w * h * bpp + 600);
+    out.reserve(18 + qsizetype(w) * h * bpp + 600);
     uchar hdr[18] = {0};
     hdr[2] = o.tgaRle ? 10 : 2;
     hdr[12] = uchar(w); hdr[13] = uchar(w >> 8);
@@ -206,7 +206,7 @@ bool writeTga(QByteArray &out, const QImage &src, const ExportOptions &o, QStrin
             int len = 1;
             while (x + len < w && len < 128 && !(x + len + 1 < w && same(x + len, x + len + 1))) ++len;
             out.append(char(len - 1));
-            out.append(reinterpret_cast<const char *>(row.data() + size_t(x) * bpp), len * bpp);
+            out.append(reinterpret_cast<const char *>(row.data() + size_t(x) * bpp), qsizetype(len) * bpp);
             x += len;
         }
     }

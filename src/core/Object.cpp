@@ -10,6 +10,7 @@
 #include <QPainterPathStroker>
 #include <QtMath>
 #include <QSet>
+#include <QMutex>
 #include <cmath>
 
 static const struct { BlendMode m; const char *key; const char *label; QPainter::CompositionMode cm; } kBlend[] = {
@@ -243,7 +244,6 @@ void drawBlended(QPainter &p, const QImage &src, const QRect &srcArea, BlendMode
     const QPainter::RenderHints hints = p.renderHints();
     const qreal pop = p.opacity();
     const bool hasClip = p.hasClipping();
-    const QPainterPath clipPath = p.clipPath();
     const QRect clipBound = hasClip ? p.clipBoundingRect().toAlignedRect() : dev->rect();
 
     QImage devSrc = src;
@@ -434,6 +434,25 @@ SymbolKind symbolKindFromKey(const QString &k) {
 }
 QStringList buttonStateNames() {
     return {QStringLiteral("Up"), QStringLiteral("Over"), QStringLiteral("Down"), QStringLiteral("Over While Down")};
+}
+
+namespace {
+QMutex &bodyKeyMutex() { static QMutex m; return m; }
+}
+
+void Symbol::invalidateBodyKey() const {
+    QMutexLocker lock(&bodyKeyMutex());
+    bodyKeyCache.clear();
+}
+
+QByteArray Symbol::cachedBodyKey() const {
+    QMutexLocker lock(&bodyKeyMutex());
+    return bodyKeyCache;
+}
+
+void Symbol::storeBodyKey(const QByteArray &key) const {
+    QMutexLocker lock(&bodyKeyMutex());
+    bodyKeyCache = key;
 }
 
 QRectF Symbol::bounds() const {

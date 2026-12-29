@@ -7,7 +7,6 @@
 #include <QMutex>
 #include <QPainterPathStroker>
 #include <QtMath>
-#include <random>
 
 namespace fills {
 
@@ -290,7 +289,7 @@ void contourFromHandles(const VObject &o, const Frame &f, double sx, double sy, 
                         const QVector<float> &d, float mx, const QVector<QRgb> &lut, QImage &img) {
     double px = 0, py = 0, n = 0;
     const float near = mx - qMax(0.75f, mx * 0.01f);
-    for (int y = 0; y < hi; ++y) for (int x = 0; x < wi; ++x) if (d[y * wi + x] > 0 && d[y * wi + x] >= near) { px += x; py += y; n += 1; }
+    for (int y = 0; y < hi; ++y) for (int x = 0; x < wi; ++x) if (d[qsizetype(y) * wi + x] > 0 && d[qsizetype(y) * wi + x] >= near) { px += x; py += y; n += 1; }
     if (n == 0) { img.fill(lut[0]); return; }
     px /= n; py /= n;
     const QPointF c0 = handleToDoc(o, {0.5, 0.5});
@@ -307,7 +306,7 @@ void contourFromHandles(const VObject &o, const Frame &f, double sx, double sy, 
     for (int y = 0; y < hi; ++y) {
         QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
         for (int x = 0; x < wi; ++x) {
-            const double D = d[y * wi + x];
+            const double D = d[qsizetype(y) * wi + x];
             if (D <= 0) { line[x] = lut[0]; continue; }
             const double ex = x - qx, ey = y - qy;
             const double rq = std::hypot(ex, ey), rp = std::hypot(x - px, y - py);
@@ -342,18 +341,18 @@ QImage gradientImage(const VObject &o, const QRectF &R, int wi, int hi, const QP
         QImage mask(wi, hi, QImage::Format_Grayscale8);
         mask.fill(0);
         { QPainter mp(&mask); mp.scale(1 / sx, 1 / sy); mp.translate(-R.topLeft()); mp.fillPath(path, Qt::white); }
-        QVector<float> d(wi * hi);
+        QVector<float> d(qsizetype(wi) * hi);
         const float INF = 1e9f;
-        for (int y = 0; y < hi; ++y) for (int x = 0; x < wi; ++x) d[y * wi + x] = mask.constScanLine(y)[x] > 127 ? INF : 0;
-        auto at = [&](int x, int y) { return (x < 0 || y < 0 || x >= wi || y >= hi) ? 0.f : d[y * wi + x]; };
+        for (int y = 0; y < hi; ++y) for (int x = 0; x < wi; ++x) d[qsizetype(y) * wi + x] = mask.constScanLine(y)[x] > 127 ? INF : 0;
+        auto at = [&](int x, int y) { return (x < 0 || y < 0 || x >= wi || y >= hi) ? 0.f : d[qsizetype(y) * wi + x]; };
         for (int y = 0; y < hi; ++y) for (int x = 0; x < wi; ++x) {
-            float &v = d[y * wi + x];
+            float &v = d[qsizetype(y) * wi + x];
             if (v == 0) continue;
             v = qMin(v, qMin(qMin(at(x - 1, y) + 1, at(x, y - 1) + 1), qMin(at(x - 1, y - 1) + 1.4142f, at(x + 1, y - 1) + 1.4142f)));
         }
         float mx = 0;
         for (int y = hi - 1; y >= 0; --y) for (int x = wi - 1; x >= 0; --x) {
-            float &v = d[y * wi + x];
+            float &v = d[qsizetype(y) * wi + x];
             if (v == 0) continue;
             v = qMin(v, qMin(qMin(at(x + 1, y) + 1, at(x, y + 1) + 1), qMin(at(x + 1, y + 1) + 1.4142f, at(x - 1, y + 1) + 1.4142f)));
             mx = qMax(mx, v);
@@ -361,7 +360,7 @@ QImage gradientImage(const VObject &o, const QRectF &R, int wi, int hi, const QP
         if (contourHandlesDefault(o)) {
             for (int y = 0; y < hi; ++y) {
                 QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
-                for (int x = 0; x < wi; ++x) line[x] = lut[qBound(0, int(d[y * wi + x] / qMax(1.f, mx) * 255 + 0.5f), 255)];
+                for (int x = 0; x < wi; ++x) line[x] = lut[qBound(0, int(d[qsizetype(y) * wi + x] / qMax(1.f, mx) * 255 + 0.5f), 255)];
             }
         } else {
             contourFromHandles(o, f, sx, sy, wi, hi, d, mx, lut, img);

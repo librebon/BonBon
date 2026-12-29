@@ -224,7 +224,7 @@ QImage runDither(const QImage &src, int method, const Quantizer &qz, double stre
         for (int i = 0; i < w; ++i) {
             const int x = ltr ? i : w - 1 - i;
             if (!qAlpha(d[x])) continue;
-            float *e = row(y) + x * 3;
+            float *e = row(y) + qsizetype(x) * 3;
             const double r = qRed(d[x]) + e[0], g = qGreen(d[x]) + e[1], b = qBlue(d[x]) + e[2];
             const QRgb c = qz.nearest(int(std::lround(r)), int(std::lround(g)), int(std::lround(b)));
             const double er[3] = {(r - qRed(c)) * k, (g - qGreen(c)) * k, (b - qBlue(c)) * k};
@@ -232,7 +232,7 @@ QImage runDither(const QImage &src, int method, const Quantizer &qz, double stre
             for (const Kernel &kk : ker) {
                 const int nx = x + (ltr ? kk.dx : -kk.dx), ny = y + kk.dy;
                 if (nx < 0 || nx >= w || ny >= h) continue;
-                float *t = row(ny) + nx * 3;
+                float *t = row(ny) + qsizetype(nx) * 3;
                 for (int ch = 0; ch < 3; ++ch) t[ch] += float(er[ch] * kk.w / div);
             }
         }
@@ -1007,7 +1007,7 @@ void diffuseFill(Level &l) {
             out << ni;
         }
     };
-    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) if (known[y * w + x]) pushNeighbours(x, y, ring);
+    for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) if (known[qsizetype(y) * w + x]) pushNeighbours(x, y, ring);
     while (!ring.isEmpty()) {
         QVector<int> filled;
         filled.reserve(ring.size());
@@ -1017,7 +1017,7 @@ void diffuseFill(Level &l) {
             int n = 0;
             for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
                 const int nx = x + dx, ny = y + dy;
-                if (nx < 0 || ny < 0 || nx >= w || ny >= h || !known[ny * w + nx]) continue;
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h || !known[qsizetype(ny) * w + nx]) continue;
                 const float *p = l.at(nx, ny);
                 for (int k = 0; k < 4; ++k) acc[k] += p[k];
                 ++n;

@@ -22,6 +22,9 @@ public:
     QVector<QVector<bool>> importObjectAsNative() const;
     void setImportObjectAsNative(int layer, int object, bool on);
     void setAllFlattened(bool flattened);
+    // True when the dialog was accepted with "Import as Flat Image": open the PNG's flattened
+    // IDAT image as one bitmap instead of the Fireworks objects.
+    bool importAsFlatImage() const { return m_flatImage; }
 
     QTreeWidget *tree() const { return m_tree; }
     QCheckBox *allFlattenedBox() const { return m_allFlat; }
@@ -37,5 +40,6 @@ private:
     QCheckBox *m_allFlat = nullptr;
     bool m_syncing = false;
     bool m_allFlattened = false;
+    bool m_flatImage = false;
     QVector<QVector<bool>> m_saved;   // choices before "import all objects as flattened pixels"
 };

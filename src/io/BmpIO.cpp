@@ -252,17 +252,17 @@ bool writeBmp(QByteArray &out, const QImage &src, const ExportOptions &o, QStrin
             for (int x = 0; x < w; ++x) {
                 switch (bits) {
                 case 1: case 4: case 8: {
-                    const int bit = x * bits;
-                    d[bit / 8] |= uchar(idx[y * w + x] << (8 - bits - bit % 8));
+                    const qsizetype bit = qsizetype(x) * bits;
+                    d[bit / 8] |= uchar(idx[qsizetype(y) * w + x] << (8 - bits - bit % 8));
                     break;
                 }
                 case 16: {
                     const quint16 v = quint16((qRed(s[x]) >> 3) << 11 | (qGreen(s[x]) >> 2) << 5 | (qBlue(s[x]) >> 3));
-                    d[x * 2] = uchar(v); d[x * 2 + 1] = uchar(v >> 8);
+                    d[qsizetype(x) * 2] = uchar(v); d[qsizetype(x) * 2 + 1] = uchar(v >> 8);
                     break;
                 }
-                case 24: d[x * 3] = uchar(qBlue(s[x])); d[x * 3 + 1] = uchar(qGreen(s[x])); d[x * 3 + 2] = uchar(qRed(s[x])); break;
-                default: d[x * 4] = uchar(qBlue(s[x])); d[x * 4 + 1] = uchar(qGreen(s[x])); d[x * 4 + 2] = uchar(qRed(s[x])); d[x * 4 + 3] = uchar(qAlpha(s[x]));
+                case 24: d[qsizetype(x) * 3] = uchar(qBlue(s[x])); d[qsizetype(x) * 3 + 1] = uchar(qGreen(s[x])); d[qsizetype(x) * 3 + 2] = uchar(qRed(s[x])); break;
+                default: d[qsizetype(x) * 4] = uchar(qBlue(s[x])); d[qsizetype(x) * 4 + 1] = uchar(qGreen(s[x])); d[qsizetype(x) * 4 + 2] = uchar(qRed(s[x])); d[qsizetype(x) * 4 + 3] = uchar(qAlpha(s[x]));
                 }
             }
         }

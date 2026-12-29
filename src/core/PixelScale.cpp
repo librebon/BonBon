@@ -6,7 +6,6 @@
 #include <QtConcurrent/QtConcurrentMap>
 #include <cmath>
 #include <memory>
-#include <mutex>
 
 namespace pixelscale {
 
@@ -150,7 +149,7 @@ QImage scale2x(const Src &s) {
                 if (D == H) e2 = D;
                 if (H == F) e3 = F;
             }
-            d0[2 * x] = e0; d0[2 * x + 1] = e1; d1[2 * x] = e2; d1[2 * x + 1] = e3;
+            d0[qsizetype(2) * x] = e0; d0[qsizetype(2) * x + 1] = e1; d1[qsizetype(2) * x] = e2; d1[qsizetype(2) * x + 1] = e3;
         }
     }
     return out;
@@ -195,10 +194,10 @@ QImage eagle(const Src &s) {
             const QRgb A = s.at(x - 1, y - 1), B = s.at(x, y - 1), C = s.at(x + 1, y - 1);
             const QRgb D = s.at(x - 1, y), E = s.at(x, y), F = s.at(x + 1, y);
             const QRgb G = s.at(x - 1, y + 1), H = s.at(x, y + 1), I = s.at(x + 1, y + 1);
-            d0[2 * x] = (D == A && A == B) ? A : E;
-            d0[2 * x + 1] = (B == C && C == F) ? C : E;
-            d1[2 * x] = (D == G && G == H) ? G : E;
-            d1[2 * x + 1] = (H == I && I == F) ? I : E;
+            d0[qsizetype(2) * x] = (D == A && A == B) ? A : E;
+            d0[qsizetype(2) * x + 1] = (B == C && C == F) ? C : E;
+            d1[qsizetype(2) * x] = (D == G && G == H) ? G : E;
+            d1[qsizetype(2) * x + 1] = (H == I && I == F) ? I : E;
         }
     }
     return out;
@@ -255,7 +254,7 @@ QImage sai2x(const Src &s) {
                 else if (C == G && C == D && A != H && A == I) below = C;
                 else below = avg2(A, C);
             }
-            d0[2 * x] = A; d0[2 * x + 1] = right; d1[2 * x] = below; d1[2 * x + 1] = diag;
+            d0[qsizetype(2) * x] = A; d0[qsizetype(2) * x + 1] = right; d1[qsizetype(2) * x] = below; d1[qsizetype(2) * x + 1] = diag;
         }
     }
     return out;
@@ -300,7 +299,7 @@ QImage super2xsai(const Src &s) {
             if (c2 == c6 && c5 != c3 && c1 == c2 && c2 != B2) p1a = avg2(c2, c5);
             else if (c4 == c2 && c3 == c2 && c1 != c5 && c2 != B0) p1a = avg2(c2, c5);
             else p1a = c5;
-            d0[2 * x] = p1a; d0[2 * x + 1] = p1b; d1[2 * x] = p2a; d1[2 * x + 1] = p2b;
+            d0[qsizetype(2) * x] = p1a; d0[qsizetype(2) * x + 1] = p1b; d1[qsizetype(2) * x] = p2a; d1[qsizetype(2) * x + 1] = p2b;
         }
     }
     return out;
@@ -348,7 +347,7 @@ QImage supereagle(const Src &s) {
                     p1b = p2a = c2;
                 }
             }
-            d0[2 * x] = p1a; d0[2 * x + 1] = p1b; d1[2 * x] = p2a; d1[2 * x + 1] = p2b;
+            d0[qsizetype(2) * x] = p1a; d0[qsizetype(2) * x + 1] = p1b; d1[qsizetype(2) * x] = p2a; d1[qsizetype(2) * x + 1] = p2b;
         }
     }
     return out;
@@ -414,7 +413,7 @@ QImage mmpx(const Src &s) {
                     }
                 }
             }
-            d0[2 * x] = J; d0[2 * x + 1] = K; d1[2 * x] = L; d1[2 * x + 1] = M;
+            d0[qsizetype(2) * x] = J; d0[qsizetype(2) * x + 1] = K; d1[qsizetype(2) * x] = L; d1[qsizetype(2) * x + 1] = M;
         }
     }
     return out;
@@ -455,14 +454,14 @@ QImage xbrzScale(const QImage &src, int n) {
     QVector<quint32> in(size_t(pw) * ph);
     for (int y = 0; y < ph; ++y) {
         const quint32 *srcRow = reinterpret_cast<const quint32 *>(src.constScanLine(qBound(0, y - P, h - 1)));
-        for (int x = 0; x < pw; ++x) in[y * pw + x] = srcRow[qBound(0, x - P, w - 1)];
+        for (int x = 0; x < pw; ++x) in[qsizetype(y) * pw + x] = srcRow[qBound(0, x - P, w - 1)];
     }
     QVector<quint32> o(in.size() * n * n);
     xbrz::scale(size_t(n), in.constData(), o.data(), pw, ph, xbrz::ColorFormat::ARGB);
     QImage out(w * n, h * n, QImage::Format_ARGB32);
     const int ow = pw * n;
     for (int y = 0; y < out.height(); ++y)
-        memcpy(out.scanLine(y), o.constData() + size_t(y + P * n) * ow + P * n, size_t(out.width()) * 4);
+        memcpy(out.scanLine(y), o.constData() + size_t(qsizetype(y) + qsizetype(P) * n) * ow + qsizetype(P) * n, size_t(out.width()) * 4);
     return out;
 }
 
@@ -560,7 +559,7 @@ QImage filterResample(const QImage &srcIn, const QSize &size, Filter f) {
                 const float w = t.w[k];
                 a += w * qAlpha(px); r += w * qRed(px); g += w * qGreen(px); b += w * qBlue(px);
             }
-            o[x * 4] = a; o[x * 4 + 1] = r; o[x * 4 + 2] = g; o[x * 4 + 3] = b;
+            o[qsizetype(x) * 4] = a; o[qsizetype(x) * 4 + 1] = r; o[qsizetype(x) * 4 + 2] = g; o[qsizetype(x) * 4 + 3] = b;
         }
     });
     QImage out(size, QImage::Format_ARGB32_Premultiplied);

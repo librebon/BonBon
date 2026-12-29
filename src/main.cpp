@@ -6,7 +6,6 @@
 #include "core/Procedural.h"
 #include "core/Document.h"
 #include "core/BrushEngine.h"
-#include "ui/Canvas.h"
 #include "ui/DocumentView.h"
 #include "ui/Icons.h"
 #include "ui/MainWindow.h"

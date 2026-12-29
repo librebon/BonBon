@@ -11,7 +11,6 @@
 #include <libheif/heif.h>
 #endif
 
-#include <mutex>
 
 namespace codec {
 
@@ -187,7 +186,7 @@ bool readHeif(const QByteArray &d, ImageSeq &out, QString *err) {
         for (int y = 0; y < h; ++y) {
             const uint8_t *s = px + qint64(y) * stride;
             QRgb *dd = reinterpret_cast<QRgb *>(q.scanLine(y));
-            for (int x = 0; x < w; ++x) dd[x] = qRgba(s[x * 4], s[x * 4 + 1], s[x * 4 + 2], s[x * 4 + 3]);
+            for (int x = 0; x < w; ++x) dd[x] = qRgba(s[qsizetype(x) * 4], s[qsizetype(x) * 4 + 1], s[qsizetype(x) * 4 + 2], s[qsizetype(x) * 4 + 3]);
         }
         heif_image_release(img);
         heif_image_handle_release(hnd);
@@ -239,8 +238,8 @@ bool writeHeif(QByteArray &out, const ImageSeq &seq, const ExportOptions &o, QSt
             const QRgb *r = reinterpret_cast<const QRgb *>(s.constScanLine(y));
             uint8_t *dd = px + qint64(y) * stride;
             for (int x = 0; x < w; ++x) {
-                dd[x * bpp] = uint8_t(qRed(r[x])); dd[x * bpp + 1] = uint8_t(qGreen(r[x])); dd[x * bpp + 2] = uint8_t(qBlue(r[x]));
-                if (alpha) dd[x * bpp + 3] = uint8_t(qAlpha(r[x]));
+                dd[qsizetype(x) * bpp] = uint8_t(qRed(r[x])); dd[qsizetype(x) * bpp + 1] = uint8_t(qGreen(r[x])); dd[qsizetype(x) * bpp + 2] = uint8_t(qBlue(r[x]));
+                if (alpha) dd[qsizetype(x) * bpp + 3] = uint8_t(qAlpha(r[x]));
             }
         }
         heif_encoding_options *eo = heif_encoding_options_alloc();

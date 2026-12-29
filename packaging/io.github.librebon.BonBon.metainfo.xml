@@ -31,11 +31,17 @@
   </description>
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.44/data/screenshots/01-main.png</image>
+      <image>https://raw.githubusercontent.com/librebon/BonBon/v0.3.45/data/screenshots/01-main.png</image>
       <caption>Editing a bitmap document</caption>
     </screenshot>
   </screenshots>
   <releases>
+    <release version="0.3.45" date="2026-12-29">
+      <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.45</url>
+      <description>
+        <p>The Macromedia Fireworks PNG importer now keeps bitmap Live Effects such as glows, respects hidden objects, and offers Import as Flat Image to open the original flattened image. On macOS, the bundled UI font is loaded reliably. Fixes prevent a data race when saving thumbnails and rendering Optimize previews, avoid overflow in size calculations for very large images, and read floating-point TIFF samples safely. Unused code has been removed.</p>
+      </description>
+    </release>
     <release version="0.3.44" date="2026-12-28">
       <url type="details">https://github.com/librebon/BonBon/releases/tag/v0.3.44</url>
       <description>

@@ -31,10 +31,10 @@ struct Divider {
 template <int CH> void boxRow(const uchar *s, uchar *d, int n, int r, const Divider &div) {
     int sum[CH];
     for (int c = 0; c < CH; ++c) sum[c] = 0;
-    for (int i = -r; i <= r; ++i) { const int k = qBound(0, i, n - 1); for (int c = 0; c < CH; ++c) sum[c] += s[k * CH + c]; }
+    for (int i = -r; i <= r; ++i) { const int k = qBound(0, i, n - 1); for (int c = 0; c < CH; ++c) sum[c] += s[qsizetype(k) * CH + c]; }
     for (int i = 0; i < n; ++i) {
         const int add = qMin(i + r + 1, n - 1), sub = qMax(i - r, 0);
-        for (int c = 0; c < CH; ++c) { d[i * CH + c] = div(sum[c]); sum[c] += s[add * CH + c] - s[sub * CH + c]; }
+        for (int c = 0; c < CH; ++c) { d[qsizetype(i) * CH + c] = div(sum[c]); sum[c] += s[qsizetype(add) * CH + c] - s[qsizetype(sub) * CH + c]; }
     }
 }
 
@@ -412,14 +412,14 @@ QImage offset(const QImage &srcIn, int dx, int dy, int undefinedAreas) {
 // to the nearest pixel with site[] set. Accurate to a fraction of a pixel, which is plenty for fades.
 void nearestSites(const QVector<char> &site, int w, int h, QVector<QPoint> &vec) {
     const int INF = 1 << 14;
-    vec.fill(QPoint(INF, INF), w * h);
-    for (int i = 0; i < w * h; ++i) if (site[i]) vec[i] = QPoint(0, 0);
+    vec.fill(QPoint(INF, INF), qsizetype(w) * h);
+    for (qsizetype i = 0; i < qsizetype(w) * h; ++i) if (site[i]) vec[i] = QPoint(0, 0);
     auto d2 = [](const QPoint &p) { return qint64(p.x()) * p.x() + qint64(p.y()) * p.y(); };
     auto cmp = [&](int x, int y, int ox, int oy) {
         const int nx = x + ox, ny = y + oy;
         if (nx < 0 || ny < 0 || nx >= w || ny >= h) return;
-        const QPoint c = vec[ny * w + nx] + QPoint(ox, oy);
-        if (d2(c) < d2(vec[y * w + x])) vec[y * w + x] = c;
+        const QPoint c = vec[qsizetype(ny) * w + nx] + QPoint(ox, oy);
+        if (d2(c) < d2(vec[qsizetype(y) * w + x])) vec[qsizetype(y) * w + x] = c;
     };
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) { cmp(x, y, -1, 0); cmp(x, y, 0, -1); cmp(x, y, -1, -1); cmp(x, y, 1, -1); }
@@ -440,7 +440,7 @@ QImage featherEdges(const QImage &srcIn, double radius, bool centered, double so
     if (radius <= 0 || src.isNull()) return src;
     const int pad = centered ? int(std::ceil(radius / 2)) + 1 : 1;   // the area outside counts as edge
     const int W = src.width() + 2 * pad, H = src.height() + 2 * pad;
-    QVector<char> in(W * H, 0), out(W * H, 1);
+    QVector<char> in(qsizetype(W) * H, 0), out(qsizetype(W) * H, 1);
     bool any = false;
     for (int y = 0; y < src.height(); ++y) {
         const QRgb *s = reinterpret_cast<const QRgb *>(src.constScanLine(y));

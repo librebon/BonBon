@@ -105,7 +105,7 @@ QVector<QRgb> buildPalette(const QVector<QImage> &imgs, int maxColors, int type,
                 if (qAlpha(p) < 128) continue;
                 int bin = ((qRed(p) >> 3) << 10) | ((qGreen(p) >> 3) << 5) | (qBlue(p) >> 3);
                 hist[bin]++;
-                sum[bin * 3] += qRed(p); sum[bin * 3 + 1] += qGreen(p); sum[bin * 3 + 2] += qBlue(p);
+                sum[qsizetype(bin) * 3] += qRed(p); sum[qsizetype(bin) * 3 + 1] += qGreen(p); sum[qsizetype(bin) * 3 + 2] += qBlue(p);
             }
         }
     }
@@ -143,7 +143,7 @@ QVector<QRgb> buildPalette(const QVector<QImage> &imgs, int maxColors, int type,
     }
     for (auto &b : boxes) {
         long long r = 0, g = 0, bl = 0, n = 0;
-        for (int bin : b.bins) { r += sum[bin * 3]; g += sum[bin * 3 + 1]; bl += sum[bin * 3 + 2]; n += hist[bin]; }
+        for (int bin : b.bins) { r += sum[qsizetype(bin) * 3]; g += sum[qsizetype(bin) * 3 + 1]; bl += sum[qsizetype(bin) * 3 + 2]; n += hist[bin]; }
         if (n) pal << qRgb(int(r / n), int(g / n), int(bl / n));
     }
     return pal;
@@ -156,7 +156,7 @@ QVector<uchar> mapImage(const QImage &img0, const QVector<QRgb> &pal, int dither
     int prev = -1;
     QImage img = img0.convertToFormat(QImage::Format_ARGB32);
     const int w = img.width(), h = img.height();
-    QVector<uchar> out(w * h);
+    QVector<uchar> out(qsizetype(w) * h);
     std::vector<short> cache(32768, -1);
     auto nearest = [&](int r, int g, int b) -> int {
         int bin = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
@@ -173,19 +173,19 @@ QVector<uchar> mapImage(const QImage &img0, const QVector<QRgb> &pal, int dither
     };
     QHash<QRgb, int> exact;   // colours that are in the palette map to themselves exactly
     for (int i = pal.size() - 1; i >= 0; --i) exact.insert(pal[i] | 0xFF000000u, i);
-    std::vector<int> err0((w + 2) * 3, 0), err1((w + 2) * 3, 0);
+    std::vector<int> err0(qsizetype(w + 2) * 3, 0), err1(qsizetype(w + 2) * 3, 0);
     for (int y = 0; y < h; ++y) {
         const QRgb *s = reinterpret_cast<const QRgb *>(img.constScanLine(y));
         std::fill(err1.begin(), err1.end(), 0);
         prev = -1;
         for (int x = 0; x < w; ++x) {
             QRgb p = s[x];
-            if (qAlpha(p) < 128 && transparentIndex >= 0) { out[y * w + x] = uchar(transparentIndex); prev = -1; continue; }
+            if (qAlpha(p) < 128 && transparentIndex >= 0) { out[qsizetype(y) * w + x] = uchar(transparentIndex); prev = -1; continue; }
             int r = qRed(p), g = qGreen(p), b = qBlue(p);
             if (dither) {
-                r = std::clamp(r + err0[(x + 1) * 3] * dk / 1600, 0, 255);
-                g = std::clamp(g + err0[(x + 1) * 3 + 1] * dk / 1600, 0, 255);
-                b = std::clamp(b + err0[(x + 1) * 3 + 2] * dk / 1600, 0, 255);
+                r = std::clamp(r + err0[qsizetype(x + 1) * 3] * dk / 1600, 0, 255);
+                g = std::clamp(g + err0[qsizetype(x + 1) * 3 + 1] * dk / 1600, 0, 255);
+                b = std::clamp(b + err0[qsizetype(x + 1) * 3 + 2] * dk / 1600, 0, 255);
             }
             int idx = -1;
             if (lossT > 0 && prev >= 0) {
@@ -194,14 +194,14 @@ QVector<uchar> mapImage(const QImage &img0, const QVector<QRgb> &pal, int dither
             }
             if (idx < 0) { auto it = exact.constFind(qRgb(r, g, b)); idx = it != exact.constEnd() ? it.value() : nearest(r, g, b); }
             prev = idx;
-            out[y * w + x] = uchar(idx + indexOffset);
+            out[qsizetype(y) * w + x] = uchar(idx + indexOffset);
             if (dither) {
                 int er[3] = {r - qRed(pal[idx]), g - qGreen(pal[idx]), b - qBlue(pal[idx])};
                 for (int c = 0; c < 3; ++c) {
-                    err0[(x + 2) * 3 + c] += er[c] * 7;
-                    err1[(x) * 3 + c] += er[c] * 3;
-                    err1[(x + 1) * 3 + c] += er[c] * 5;
-                    err1[(x + 2) * 3 + c] += er[c] * 1;
+                    err0[qsizetype(x + 2) * 3 + c] += er[c] * 7;
+                    err1[qsizetype(x) * 3 + c] += er[c] * 3;
+                    err1[qsizetype(x + 1) * 3 + c] += er[c] * 5;
+                    err1[qsizetype(x + 2) * 3 + c] += er[c] * 1;
                 }
             }
         }
@@ -233,11 +233,11 @@ QVector<QRgb> loadPalette(const QString &path, QString *err) {
         }
     } else if (d.startsWith("RIFF") && d.mid(8, 4) == "PAL ") {
         const int n = d.size() >= 24 ? (uchar(d[22]) | uchar(d[23]) << 8) : 0;
-        for (int i = 0; i < n && 24 + i * 4 + 3 <= d.size(); ++i) pal << qRgb(uchar(d[24 + i * 4]), uchar(d[25 + i * 4]), uchar(d[26 + i * 4]));
+        for (int i = 0; i < n && 24 + i * 4 + 3 <= d.size(); ++i) pal << qRgb(uchar(d[24 + qsizetype(i) * 4]), uchar(d[25 + qsizetype(i) * 4]), uchar(d[26 + qsizetype(i) * 4]));
     } else if (ext == QLatin1String("act") && (d.size() == 768 || d.size() == 772)) {
         int n = 256;
         if (d.size() == 772) n = qBound(1, (uchar(d[768]) << 8) | uchar(d[769]), 256);
-        for (int i = 0; i < n; ++i) pal << qRgb(uchar(d[i * 3]), uchar(d[i * 3 + 1]), uchar(d[i * 3 + 2]));
+        for (int i = 0; i < n; ++i) pal << qRgb(uchar(d[qsizetype(i) * 3]), uchar(d[qsizetype(i) * 3 + 1]), uchar(d[qsizetype(i) * 3 + 2]));
     } else {
         QImageReader r(path);
         const QImage img = r.read();
@@ -263,7 +263,7 @@ bool savePalette(const QString &path, const QVector<QRgb> &pal, QString *err) {
         for (QRgb c : pal) d += QByteArray::number(qRed(c)) + ' ' + QByteArray::number(qGreen(c)) + ' ' + QByteArray::number(qBlue(c)) + "\r\n";
     } else {
         d.fill(0, 772);
-        for (int i = 0; i < pal.size() && i < 256; ++i) { d[i * 3] = char(qRed(pal[i])); d[i * 3 + 1] = char(qGreen(pal[i])); d[i * 3 + 2] = char(qBlue(pal[i])); }
+        for (int i = 0; i < pal.size() && i < 256; ++i) { d[qsizetype(i) * 3] = char(qRed(pal[i])); d[qsizetype(i) * 3 + 1] = char(qGreen(pal[i])); d[qsizetype(i) * 3 + 2] = char(qBlue(pal[i])); }
         d[768] = char(pal.size() >> 8); d[769] = char(pal.size()); d[770] = char(0xFF); d[771] = char(0xFF);
     }
     QFile f(path);

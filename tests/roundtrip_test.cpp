@@ -6,6 +6,7 @@
 #include "io/ImageIO.h"
 #include "io/LwdFormat.h"
 #include "io/Codecs.h"
+#include "io/TiffSamples.h"
 #include <functional>
 #include <tiffio.h>
 #include <QBuffer>
@@ -14,6 +15,10 @@
 #include <QGuiApplication>
 #include <QTemporaryDir>
 #include <cstdio>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <vector>
 
 static int g_fail = 0, g_pass = 0, g_skip = 0;
 void runFormatTests025(const QString &tmpDir, const std::function<void(const QString &, bool, const QString &)> &report);
@@ -441,6 +446,107 @@ int main(int argc, char **argv) {
         ok = ImageIO::read(path, back, &err) && back.frames.size() == 1;
         ok = ok && qRed(back.frames[0].image.pixel(0, 0)) == 0 && qRed(back.frames[0].image.pixel(1, 0)) == 128 && qRed(back.frames[0].image.pixel(2, 0)) == 255;
         report("TIFF import: 32-bit float grey (clamped)", ok, err);
+    }
+
+    // Float TIFF rows copied from unaligned byte buffers, for every possible misalignment.
+    {
+        for (int planar : {PLANARCONFIG_CONTIG, PLANARCONFIG_SEPARATE}) {
+            const QString path = tmp.filePath(planar == PLANARCONFIG_CONTIG ? "float-unaligned.tif" : "float-unaligned-planar.tif");
+            const uint32_t w = 3, h = 2;
+            const float vals[2][3][3] = {
+                {{0.f, 0.25f, 1.f}, {1.f, 0.5f, 0.f}, {0.25f, 1.f, 0.75f}},
+                {{0.75f, 0.f, 0.5f}, {0.5f, 1.f, 0.25f}, {1.f, 0.75f, 0.f}}
+            };
+            TIFF *t = TIFFOpen(QFile::encodeName(path).constData(), "w");
+            bool ok = t != nullptr;
+            const int planes = planar == PLANARCONFIG_SEPARATE ? 3 : 1;
+            if (t) {
+                TIFFSetField(t, TIFFTAG_IMAGEWIDTH, w); TIFFSetField(t, TIFFTAG_IMAGELENGTH, h);
+                TIFFSetField(t, TIFFTAG_BITSPERSAMPLE, 32); TIFFSetField(t, TIFFTAG_SAMPLESPERPIXEL, 3);
+                TIFFSetField(t, TIFFTAG_SAMPLEFORMAT, SAMPLEFORMAT_IEEEFP);
+                TIFFSetField(t, TIFFTAG_PHOTOMETRIC, PHOTOMETRIC_RGB); TIFFSetField(t, TIFFTAG_PLANARCONFIG, planar);
+                TIFFSetField(t, TIFFTAG_ROWSPERSTRIP, 1u);
+                for (int plane = 0; plane < planes; ++plane)
+                    for (uint32_t y = 0; y < h; ++y) {
+                        float row[9] = {};
+                        if (planar == PLANARCONFIG_SEPARATE) for (uint32_t x = 0; x < w; ++x) row[x] = vals[y][x][plane];
+                        else for (uint32_t x = 0; x < w; ++x) for (int c = 0; c < 3; ++c) row[x * 3 + c] = vals[y][x][c];
+                        ok = TIFFWriteScanline(t, row, y, uint16_t(plane)) >= 0 && ok;
+                    }
+                TIFFClose(t);
+            }
+            QFile f(path);
+            ok = f.open(QIODevice::ReadOnly) && ok;
+            const QByteArray bytes = f.readAll();
+            QString err;
+            for (int shift = 1; shift <= 3 && ok; ++shift) {
+                // Keep the encoded file itself at an unaligned address for the public reader.
+                std::vector<uint8_t> fileStorage(size_t(bytes.size()) + 4, 0);
+                uint8_t *unaligned = fileStorage.data() + shift;
+                std::memcpy(unaligned, bytes.constData(), size_t(bytes.size()));
+                ok = ok && uintptr_t(unaligned) % alignof(float) != 0;
+                const QByteArray unalignedFile = QByteArray::fromRawData(reinterpret_cast<const char *>(unaligned), bytes.size());
+                ImageSeq back;
+                ok = codec::readTiff(unalignedFile, back, &err) && ok && back.frames.size() == 1;
+                if (ok) ok = back.frames[0].image.width() == int(w) && back.frames[0].image.height() == int(h);
+                for (uint32_t y = 0; y < h && ok; ++y)
+                    for (uint32_t x = 0; x < w; ++x) {
+                        const QRgb expected = qRgb(int(std::lround(vals[y][x][0] * 255)), int(std::lround(vals[y][x][1] * 255)), int(std::lround(vals[y][x][2] * 255)));
+                        if (back.frames[0].image.pixel(int(x), int(y)) != expected) ok = false;
+                    }
+            }
+
+            // Read the decoded scanlines into deliberately unaligned storage and pass those
+            // rows to the same decoder the TIFF reader uses.
+            t = ok ? TIFFOpen(QFile::encodeName(path).constData(), "r") : nullptr;
+            ok = ok && t != nullptr;
+            if (t) {
+                const size_t lineBytes = size_t(TIFFScanlineSize(t));
+                for (size_t shift = 1; shift <= 3 && ok; ++shift) {
+                    alignas(float) uint8_t storage[3 * 3 * sizeof(float) + 4] = {};
+                    uint8_t *row = storage + shift;
+                    ok = lineBytes == (planes == 3 ? w : w * 3) * sizeof(float);
+                    codec::TiffSampleRow samples(32, true, false, 1.0, lineBytes);
+                    for (int plane = 0; plane < planes && ok; ++plane)
+                        for (uint32_t y = 0; y < h && ok; ++y) {
+                            ok = uintptr_t(row) % alignof(float) == shift && TIFFReadScanline(t, row, y, uint16_t(plane)) >= 0;
+                            if (!ok) break;
+                            samples.load(row);
+                            for (uint32_t x = 0; x < w; ++x) {
+                                if (planes == 3) {
+                                    if (samples.at(x) != vals[y][x][plane]) ok = false;
+                                } else {
+                                    for (int c = 0; c < 3; ++c)
+                                        if (samples.at(size_t(x) * 3 + c) != vals[y][x][c]) ok = false;
+                                }
+                            }
+                        }
+                }
+                TIFFClose(t);
+            }
+            report(planar == PLANARCONFIG_CONTIG ? "TIFF float: unaligned rows" : "TIFF float planar: unaligned rows", ok, err);
+        }
+
+        bool ok = true;
+        alignas(uint32_t) uint8_t storage[16] = {};
+        const uint16_t words[3] = {0, 12345, 65535};
+        const uint32_t dwords[3] = {0, 123456789, 0xffffffffu};
+        std::memcpy(storage + 1, words, sizeof(words));
+        codec::TiffSampleRow s16(16, false, false, 65535.0, sizeof(words));
+        codec::TiffSampleRow pal(16, false, true, 65535.0, sizeof(words));
+        s16.load(storage + 1); pal.load(storage + 1);
+        for (size_t i = 0; i < 3; ++i)
+            ok = ok && s16.at(i) == float(double(words[i]) / 65535.0) && pal.at(i) == float(words[i]);
+        std::memcpy(storage + 3, dwords, sizeof(dwords));
+        codec::TiffSampleRow s32(32, false, false, 4294967295.0, sizeof(dwords));
+        s32.load(storage + 3);
+        for (size_t i = 0; i < 3; ++i) ok = ok && s32.at(i) == float(double(dwords[i]) / 4294967295.0);
+        const uint8_t bytes8[3] = {0, 128, 255};
+        std::memcpy(storage + 1, bytes8, sizeof(bytes8));
+        codec::TiffSampleRow s8(8, false, false, 255.0, sizeof(bytes8));
+        s8.load(storage + 1);
+        for (size_t i = 0; i < 3; ++i) ok = ok && s8.at(i) == float(double(bytes8[i]) / 255.0);
+        report("TIFF integer: unaligned rows", ok);
     }
 
     // Native document round-trip.

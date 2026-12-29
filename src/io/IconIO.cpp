@@ -55,7 +55,7 @@ bool readIco(const QByteArray &d, ImageSeq &out, QString *err) {
     QVector<QImage> imgs;
     QString lastErr;
     for (int i = 0; i < count; ++i) {
-        const uchar *e = p + 6 + 16 * i;
+        const uchar *e = p + 6 + qsizetype(16) * i;
         const quint32 size = le32(e + 8), off = le32(e + 12);
         if (off >= quint32(d.size()) || size == 0 || qint64(off) + size > d.size()) continue;
         const QByteArray blob = d.mid(off, size);
@@ -122,7 +122,7 @@ QImage legacyRgb(const QByteArray &data, int size, bool it32) {
     QImage img(size, size, QImage::Format_ARGB32);
     if (img.isNull()) return img;
     if (n == px * 4) {   // uncompressed ARGB (some writers)
-        for (int i = 0; i < px; ++i) reinterpret_cast<QRgb *>(img.bits())[i] = qRgb(p[i * 4 + 1], p[i * 4 + 2], p[i * 4 + 3]);
+        for (int i = 0; i < px; ++i) reinterpret_cast<QRgb *>(img.bits())[i] = qRgb(p[qsizetype(i) * 4 + 1], p[qsizetype(i) * 4 + 2], p[qsizetype(i) * 4 + 3]);
         return img;
     }
     qint64 pos = it32 ? 4 : 0;
@@ -179,7 +179,7 @@ bool readIcns(const QByteArray &d, ImageSeq &out, QString *err) {
             const int size = t == "is32" ? 16 : t == "il32" ? 32 : t == "ih32" ? 48 : 128;
             img = legacyRgb(c, size, t == "it32");
             const QByteArray mk = chunks.value(t == "is32" ? "s8mk" : t == "il32" ? "l8mk" : t == "ih32" ? "h8mk" : "t8mk");
-            if (mk.size() >= size * size) {
+            if (mk.size() >= qsizetype(size) * size) {
                 QRgb *dd = reinterpret_cast<QRgb *>(img.bits());
                 for (int i = 0; i < size * size; ++i) dd[i] = (dd[i] & 0xFFFFFF) | quint32(uchar(mk[i])) << 24;
             }

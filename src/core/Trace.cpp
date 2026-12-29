@@ -410,10 +410,10 @@ QImage prepared(const QImage &src, bool ignoreTransparent) {
 
 // boundaries of the pixels with label in `want` inside rect r (labels: -1 = nothing)
 QVector<QPolygon> regionLoops(const QVector<int> &lab, int w, const QRect &r, const std::function<bool(int)> &want) {
-    QVector<uchar> m(r.width() * r.height(), 0);
+    QVector<uchar> m(qsizetype(r.width()) * r.height(), 0);
     for (int y = 0; y < r.height(); ++y) {
-        const int *row = lab.constData() + (r.top() + y) * w + r.left();
-        uchar *d = m.data() + y * r.width();
+        const int *row = lab.constData() + qsizetype(r.top() + y) * w + r.left();
+        uchar *d = m.data() + qsizetype(y) * r.width();
         for (int x = 0; x < r.width(); ++x) d[x] = want(row[x]) ? 1 : 0;
     }
     QVector<QPolygon> loops = boundaries(m, r.width(), r.height());
@@ -425,14 +425,14 @@ QVector<int> majority(const QVector<int> &lab, int w, int h) {
     QVector<int> out = lab;
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
-            const int c = lab[y * w + x];
+            const int c = lab[qsizetype(y) * w + x];
             if (c < 0) continue;
             int cand[9], cnt[9], k = 0;
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx) {
                     const int xx = x + dx, yy = y + dy;
                     if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
-                    const int v = lab[yy * w + xx];
+                    const int v = lab[qsizetype(yy) * w + xx];
                     if (v < 0) continue;
                     int i = 0;
                     while (i < k && cand[i] != v) ++i;
@@ -441,14 +441,14 @@ QVector<int> majority(const QVector<int> &lab, int w, int h) {
                 }
             int best = c, bc = 0;
             for (int i = 0; i < k; ++i) if (cnt[i] > bc || (cnt[i] == bc && cand[i] == c)) { bc = cnt[i]; best = cand[i]; }
-            if (bc >= 5) out[y * w + x] = best;   // a clear majority of the 3x3 window
+            if (bc >= 5) out[qsizetype(y) * w + x] = best;   // a clear majority of the 3x3 window
         }
     return out;
 }
 
 int borderMajority(const QVector<int> &lab, int w, int h) {
     QHash<int, int> n;
-    auto add = [&](int x, int y) { const int v = lab[y * w + x]; if (v >= 0) ++n[v]; };
+    auto add = [&](int x, int y) { const int v = lab[qsizetype(y) * w + x]; if (v >= 0) ++n[v]; };
     for (int x = 0; x < w; ++x) { add(x, 0); add(x, h - 1); }
     for (int y = 0; y < h; ++y) { add(0, y); add(w - 1, y); }
     int best = -1, bc = 0;
@@ -464,7 +464,7 @@ Result traceLabels(const QVector<int> &lab, int w, int h, const QVector<QColor> 
     QVector<QRect> box(nc);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
-            const int v = lab[y * w + x];
+            const int v = lab[qsizetype(y) * w + x];
             if (v < 0 || v >= nc) continue;
             ++count[v];
             box[v] |= QRect(x, y, 1, 1);
@@ -517,7 +517,7 @@ Result centerline(const QImage &img, const QVector<uchar> &fg, int w, int h, con
     for (int y = 0; y < h; ++y) {
         const QRgb *row = reinterpret_cast<const QRgb *>(rgb.constScanLine(y));
         for (int x = 0; x < w; ++x) {
-        const int i = y * w + x;
+        const qsizetype i = qsizetype(y) * w + x;
         if (fg[i]) {
             ++fgN;
             const QRgb c = row[x];
@@ -528,13 +528,13 @@ Result centerline(const QImage &img, const QVector<uchar> &fg, int w, int h, con
     }
     if (!skN) return res;
     const double width = qBound(1.0, double(fgN) / double(skN), 200.0);
-    auto S = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && sk[y * w + x]; };
+    auto S = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && sk[qsizetype(y) * w + x]; };
     auto deg = [&](int x, int y) {
         int d = 0;
         for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) if ((dx || dy) && S(x + dx, y + dy)) ++d;
         return d;
     };
-    QVector<uchar> visited(w * h, 0);
+    QVector<uchar> visited(qsizetype(w) * h, 0);
     QSet<quint64> walked;
     auto ekey = [&](int a, int b) { return (quint64(qMin(a, b)) << 32) | quint64(qMax(a, b)); };
     struct Chain { QPolygonF pts; bool closed; int endDeg0, endDeg1; };
@@ -621,15 +621,15 @@ QVector<QPolygon> boundaries(const QVector<uchar> &m, int w, int h) {
     QVector<QPolygon> loops;
     if (w <= 0 || h <= 0 || m.size() < qint64(w) * h) return loops;
     const int W = w + 1;
-    QVector<uchar> orig(W * (h + 1), 0);
-    auto at = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && m[y * w + x]; };
+    QVector<uchar> orig(qsizetype(W) * (h + 1), 0);
+    auto at = [&](int x, int y) { return x >= 0 && y >= 0 && x < w && y < h && m[qsizetype(y) * w + x]; };
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
-            if (!m[y * w + x]) continue;
-            if (!at(x, y - 1)) orig[y * W + x] |= 1;            // right along the top
-            if (!at(x + 1, y)) orig[y * W + x + 1] |= 2;        // down the right side
-            if (!at(x, y + 1)) orig[(y + 1) * W + x + 1] |= 4;  // left along the bottom
-            if (!at(x - 1, y)) orig[(y + 1) * W + x] |= 8;      // up the left side
+            if (!m[qsizetype(y) * w + x]) continue;
+            if (!at(x, y - 1)) orig[qsizetype(y) * W + x] |= 1;            // right along the top
+            if (!at(x + 1, y)) orig[qsizetype(y) * W + x + 1] |= 2;        // down the right side
+            if (!at(x, y + 1)) orig[qsizetype(y + 1) * W + x + 1] |= 4;  // left along the bottom
+            if (!at(x - 1, y)) orig[qsizetype(y + 1) * W + x] |= 8;      // up the left side
         }
     QVector<uchar> left = orig;
     static const int dx[4] = {1, 0, -1, 0}, dy[4] = {0, 1, 0, -1};
@@ -715,10 +715,10 @@ QPainterPath smoothLoops(const QVector<QPolygon> &loops, double alphaMax, bool o
 }
 
 QVector<uchar> thin(const QVector<uchar> &mask, int w, int h) {
-    QVector<uchar> m(w * h, 0);
-    if (w <= 0 || h <= 0 || mask.size() < w * h) return m;
-    for (int i = 0; i < w * h; ++i) m[i] = mask[i] ? 1 : 0;
-    auto P = [&](int x, int y) -> int { return x >= 0 && y >= 0 && x < w && y < h ? m[y * w + x] : 0; };
+    QVector<uchar> m(qsizetype(w) * h, 0);
+    if (w <= 0 || h <= 0 || mask.size() < qsizetype(w) * h) return m;
+    for (qsizetype i = 0; i < qsizetype(w) * h; ++i) m[i] = mask[i] ? 1 : 0;
+    auto P = [&](int x, int y) -> int { return x >= 0 && y >= 0 && x < w && y < h ? m[qsizetype(y) * w + x] : 0; };
     bool changed = true;
     QVector<int> del;
     while (changed) {
@@ -727,7 +727,7 @@ QVector<uchar> thin(const QVector<uchar> &mask, int w, int h) {
             del.clear();
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x) {
-                    if (!m[y * w + x]) continue;
+                    if (!m[qsizetype(y) * w + x]) continue;
                     const int p2 = P(x, y - 1), p3 = P(x + 1, y - 1), p4 = P(x + 1, y), p5 = P(x + 1, y + 1), p6 = P(x, y + 1),
                               p7 = P(x - 1, y + 1), p8 = P(x - 1, y), p9 = P(x - 1, y - 1);
                     const int B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
@@ -769,13 +769,13 @@ Result trace(const QImage &src, const Options &oIn, const std::atomic_bool *canc
     auto transparent = [&](QRgb c) { return o.ignoreTransparent && qAlpha(c) < 128; };
 
     if (o.mode == Mode::Bw || o.mode == Mode::Centerline) {
-        QVector<uchar> fg(w * h, 0);
+        QVector<uchar> fg(qsizetype(w) * h, 0);
         for (int y = 0; y < h; ++y) {
             const QRgb *s = reinterpret_cast<const QRgb *>(img.constScanLine(y));
             for (int x = 0; x < w; ++x) {
                 if (transparent(s[x])) continue;
                 const bool dark = lum(s[x]) < o.threshold;
-                fg[y * w + x] = (dark != o.invert) ? 1 : 0;
+                fg[qsizetype(y) * w + x] = (dark != o.invert) ? 1 : 0;
             }
         }
         if (o.mode == Mode::Centerline) return centerline(img, fg, w, h, o, cancel);
@@ -787,7 +787,7 @@ Result trace(const QImage &src, const Options &oIn, const std::atomic_bool *canc
         return res;
     }
 
-    QVector<int> lab(w * h, -1);
+    QVector<int> lab(qsizetype(w) * h, -1);
     QVector<QColor> colors;
     if (o.mode == Mode::PixelArt) {
         QHash<QRgb, int> idx;
@@ -797,7 +797,7 @@ Result trace(const QImage &src, const Options &oIn, const std::atomic_bool *canc
                 if (qAlpha(s[x]) == 0 || transparent(s[x])) continue;
                 auto it = idx.find(s[x]);
                 if (it == idx.end()) { it = idx.insert(s[x], colors.size()); colors << QColor::fromRgba(s[x]); }
-                lab[y * w + x] = it.value();
+                lab[qsizetype(y) * w + x] = it.value();
             }
             if (cancelled(cancel)) { res.cancelled = true; return res; }
         }
@@ -812,7 +812,7 @@ Result trace(const QImage &src, const Options &oIn, const std::atomic_bool *canc
     for (int y = 0; y < h; ++y) {
         const QRgb *s = reinterpret_cast<const QRgb *>(img.constScanLine(y));
         for (int x = 0; x < w; ++x)
-            if (!transparent(s[x]) && y * w + x < map.size()) lab[y * w + x] = qMin(int(map[y * w + x]), int(pal.size()) - 1);
+            if (!transparent(s[x]) && qsizetype(y) * w + x < map.size()) lab[qsizetype(y) * w + x] = qMin(int(map[qsizetype(y) * w + x]), int(pal.size()) - 1);
     }
     for (int i = 0; i < o.smoothing; ++i) {
         lab = majority(lab, w, h);

@@ -706,7 +706,7 @@ struct UnderSamp {
     int w = 0, h = 0;
     QVector<quint8> a, r, g, b, edge;
     QVector<quint16> region;
-    int idx(int x, int y) const { return y * w + x; }
+    qsizetype idx(int x, int y) const { return qsizetype(y) * w + x; }
     bool inside(int x, int y) const { return x >= 0 && y >= 0 && x < w && y < h; }
     float alphaAt(double x, double y) const {
         const int ix = int(std::floor(x)), iy = int(std::floor(y));
@@ -745,7 +745,7 @@ struct UnderSamp {
         int n = 0;
         for (int y = y0; y <= y1; ++y) {
             for (int x = x0; x <= x1; ++x) {
-                const int i = idx(x, y);
+                const qsizetype i = idx(x, y);
                 const float aa = a[i] / 255.f;
                 *sr += (r[i] / 255.f) * aa;
                 *sg += (g[i] / 255.f) * aa;
@@ -789,7 +789,7 @@ UnderSamp makeUnder(const PaintInput &in)
     u.w = img.width();
     u.h = img.height();
     if (u.w <= 0 || u.h <= 0) return u;
-    const int n = u.w * u.h;
+    const qsizetype n = qsizetype(u.w) * u.h;
     u.a.resize(n); u.r.resize(n); u.g.resize(n); u.b.resize(n);
     bool any = false;
     for (int y = 0; y < u.h; ++y) {
@@ -797,7 +797,7 @@ UnderSamp makeUnder(const PaintInput &in)
         for (int x = 0; x < u.w; ++x) {
             const QRgb px = sl[x];
             const int A = qAlpha(px);
-            const int i = y * u.w + x;
+            const qsizetype i = qsizetype(y) * u.w + x;
             u.a[i] = quint8(A);
             if (A) {
                 any = true;
@@ -838,7 +838,7 @@ UnderSamp makeUnder(const PaintInput &in)
     QVector<float> mag(n, 0.f);
     for (int y = 1; y < u.h - 1; ++y) {
         for (int x = 1; x < u.w - 1; ++x) {
-            const int i = y * u.w + x;
+            const qsizetype i = qsizetype(y) * u.w + x;
             const float gx = -lum[i - u.w - 1] + lum[i - u.w + 1]
                            - 2 * lum[i - 1] + 2 * lum[i + 1]
                            - lum[i + u.w - 1] + lum[i + u.w + 1];
@@ -1031,14 +1031,14 @@ void paintCellular(QPainter &p, const QPainterPath &path, const PaintInput &in)
         for (int y = y0; y <= y1; ++y) {
             for (int x = x0; x <= x1; ++x) {
                 const QPointF cc(origin.x() + (x + 0.5) * cs, origin.y() + (y + 0.5) * cs);
-                if (QLineF(pt, cc).length() <= reach0) inCover[y * gw + x] = 1;
+                if (QLineF(pt, cc).length() <= reach0) inCover[qsizetype(y) * gw + x] = 1;
             }
         }
     });
 
     std::vector<uint8_t> mask(N, 0), state(N, 0), next(N, 0), age(N, 0);
     // Bitset-like packed presence for neighbour tests is overkill at 64k; byte grids stay in L1.
-    auto idx = [gw](int x, int y) { return y * gw + x; };
+    auto idx = [gw](int x, int y) { return qsizetype(y) * gw + x; };
     auto blockedByEdge = [&](int x, int y, int xx, int yy) {
         if (!under.on || !under.follow) return false;
         const QPointF a(origin.x() + (x + 0.5) * cs, origin.y() + (y + 0.5) * cs);
@@ -1074,7 +1074,7 @@ void paintCellular(QPainter &p, const QPainterPath &path, const PaintInput &in)
         const int y1 = qBound(0, int(std::ceil((pt.y() + reach - origin.y()) / cs)), gh - 1);
         for (int y = y0; y <= y1; ++y) {
             for (int x = x0; x <= x1; ++x) {
-                const int i = idx(x, y);
+                const qsizetype i = idx(x, y);
                 if (!inCover[i] || mask[i]) continue;
                 const QPointF cc(origin.x() + (x + 0.5) * cs, origin.y() + (y + 0.5) * cs);
                 if (QLineF(pt, cc).length() > reach) continue;
@@ -1084,7 +1084,7 @@ void paintCellular(QPainter &p, const QPainterPath &path, const PaintInput &in)
                     if (!dx && !dy) continue;
                     const int xx = x + dx, yy = y + dy;
                     if (xx < 0 || yy < 0 || xx >= gw || yy >= gh) continue;
-                    const int j = idx(xx, yy);
+                    const qsizetype j = idx(xx, yy);
                     if (mask[j] && state[j] == 1) ++neigh;
                 }
                 // Isolated 2×2 still-lifes on a 4-cell lattice (Life / Seeds / HighLife).
@@ -1109,7 +1109,7 @@ void paintCellular(QPainter &p, const QPainterPath &path, const PaintInput &in)
                     for (int dy = 0; dy <= 1; ++dy) for (int dx = 0; dx <= 1; ++dx) {
                         const int xx = x + dx, yy = y + dy;
                         if (xx >= gw || yy >= gh) continue;
-                        const int j = idx(xx, yy);
+                        const qsizetype j = idx(xx, yy);
                         if (!inCover[j]) continue;
                         mask[j] = 1;
                         state[j] = 1;
@@ -1124,7 +1124,7 @@ void paintCellular(QPainter &p, const QPainterPath &path, const PaintInput &in)
         for (int s = 0; s < steps; ++s) {
             for (int y = 0; y < gh; ++y) {
                 for (int x = 0; x < gw; ++x) {
-                    const int i = idx(x, y);
+                    const qsizetype i = idx(x, y);
                     if (!mask[i]) { next[i] = 0; continue; }
                     const int n = countOn(x, y);
                     if (rule.kind == CaRule::Brain) {
@@ -1150,7 +1150,7 @@ void paintCellular(QPainter &p, const QPainterPath &path, const PaintInput &in)
     p.setPen(Qt::NoPen);
     for (int y = 0; y < gh; ++y) {
         for (int x = 0; x < gw; ++x) {
-            const int i = idx(x, y);
+            const qsizetype i = idx(x, y);
             if (!mask[i] || state[i] == 0) continue;
             const double t = state[i] == 2 ? 0.55 : qBound(0.0, age[i] / 8.0, 1.0);
             QColor col = QColor::fromRgbF(

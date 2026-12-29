@@ -188,9 +188,8 @@ private slots:
 
         Document *d = Document::createNew(160, 120, Qt::white);
         VObject bmp = makeScaledBitmap(*d, QSize(32, 24), QRectF(10, 10, 96, 72), -1);
-        d->addObject(bmp, 0, false);
-        // Leave one bitmap following live prefs (simulate pre-stamp edge) to prove refresh.
-        d->find(bmp.id)->interpolation = -1;
+        d->addObject(bmp, 0, false);   // stamps the current Preferences Scaling
+        QCOMPARE(d->find(bmp.id)->interpolation, int(coreprefs::Bicubic));
         DocumentView *dv = w->addDocument(d);
         drainEvents();
         Canvas *c = dv->canvas();
@@ -198,12 +197,16 @@ private slots:
         const QImage before = c->renderedFrame().copy();
         QVERIFY(!before.isNull());
 
+        // Change the Scaling without notifying the canvas: only the preference change's
+        // invalidation can make the canvas show the new rendering.
+        d->find(bmp.id)->interpolation = coreprefs::Nearest;
         p.interpolation = coreprefs::Nearest;
         appState().setPrefs(p); // emits prefsChanged → clear visual cache + invalidateFrameCache
         drainEvents();
         const QImage after = c->renderedFrame().copy();
         QVERIFY2(!samePixels(before, after),
-                 "prefsChanged must rebuild the canvas frame when an unset bitmap follows the pref");
+                 "prefsChanged must rebuild the canvas frame");
+        QCOMPARE(d->find(bmp.id)->interpolation, int(coreprefs::Nearest));
         coreprefs::interpolation = saved;
         p.interpolation = saved;
         appState().setPrefs(p);

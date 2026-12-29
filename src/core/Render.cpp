@@ -59,7 +59,6 @@ std::atomic<qint64> g_visualHits{0}, g_visualMisses{0};
 // that shares that scale. Pixel-identical to drawing the children under the same transform.
 struct BodyBlitEntry {
     QImage img;
-    QRect area; // device pixels
 };
 QMutex g_bodyMu;
 QCache<QByteArray, BodyBlitEntry> g_bodyCache(256 * 1024);
@@ -71,7 +70,7 @@ QByteArray symbolBodyKey(quint64 symbolId, int depth, QSet<quint64> &stack) {
     if (stack.contains(symbolId))
         return QByteArrayLiteral("sym:cycle:") + QByteArray::number(symbolId);
     // A cached digest is only published from a complete depth-0 walk.
-    if (!sym->bodyKeyCache.isEmpty()) return sym->bodyKeyCache;
+    if (const QByteArray cached = sym->cachedBodyKey(); !cached.isEmpty()) return cached;
     if (depth >= 8) return QByteArrayLiteral("sym:depth:") + QByteArray::number(symbolId);
     stack.insert(symbolId);
     QByteArray out;
@@ -95,7 +94,7 @@ QByteArray symbolBodyKey(quint64 symbolId, int depth, QSet<quint64> &stack) {
     }
     stack.remove(symbolId);
     const QByteArray digest = QCryptographicHash::hash(out, QCryptographicHash::Sha1);
-    if (depth == 0) sym->bodyKeyCache = digest;
+    if (depth == 0) sym->storeBodyKey(digest);
     return digest;
 }
 QByteArray symbolBodyKey(quint64 symbolId) {
@@ -429,13 +428,9 @@ void drawBase(QPainter &p, const VObject &o) {
             key += (p.renderHints() & QPainter::SmoothPixmapTransform) ? 'S' : 's';
             key += (p.renderHints() & QPainter::TextAntialiasing) ? 'T' : 't';
             QImage img;
-            QRect cachedArea;
             {
                 QMutexLocker lock(&g_bodyMu);
-                if (BodyBlitEntry *hit = g_bodyCache.object(key)) {
-                    img = hit->img;
-                    cachedArea = hit->area;
-                }
+                if (const BodyBlitEntry *hit = g_bodyCache.object(key)) img = hit->img;
             }
             if (img.isNull()) {
                 img = QImage(area.size(), QImage::Format_ARGB32_Premultiplied);
@@ -452,11 +447,10 @@ void drawBase(QPainter &p, const VObject &o) {
                     --depth;
                 }
                 QMutexLocker lock(&g_bodyMu);
-                g_bodyCache.insert(key, new BodyBlitEntry{img, area}, qMax(1, int(img.sizeInBytes() / 1024)));
-                cachedArea = area;
+                g_bodyCache.insert(key, new BodyBlitEntry{img}, qMax(1, int(img.sizeInBytes() / 1024)));
             }
-            // Blit in device space. The cached image covers `cachedArea`; for a hit the
-            // integer translation may differ, so shift by the area origin we computed.
+            // Blit in device space at the area origin computed for this draw (the key records the
+            // fractional device offset, so a hit's image lines up with this origin).
             const QPoint dest = area.topLeft();
             p.save();
             const QTransform saved = p.worldTransform();

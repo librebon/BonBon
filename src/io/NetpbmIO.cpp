@@ -91,7 +91,7 @@ bool writeNetpbm(QByteArray &out, const QImage &src, bool gray, bool ascii, QStr
     const int w = img.width(), h = img.height();
     const char magic = gray ? (ascii ? '2' : '5') : (ascii ? '3' : '6');
     out = QByteArray("P") + magic + "\n# Created by " LW_PRODUCT_NAME "\n" + QByteArray::number(w) + ' ' + QByteArray::number(h) + "\n255\n";
-    if (!ascii) out.reserve(out.size() + w * h * (gray ? 1 : 3));
+    if (!ascii) out.reserve(out.size() + qsizetype(w) * h * (gray ? 1 : 3));
     QByteArray line;
     for (int y = 0; y < h; ++y) {
         const QRgb *s = reinterpret_cast<const QRgb *>(img.constScanLine(y));
@@ -123,13 +123,13 @@ bool writePbm(QByteArray &out, const QImage &src, bool ascii, bool dither, QStri
         if (ascii) {
             QByteArray line;
             for (int x = 0; x < w; ++x) {
-                line += idx[y * w + x] == 0 ? '1' : '0';   // 1 = black
+                line += idx[qsizetype(y) * w + x] == 0 ? '1' : '0';   // 1 = black
                 if (line.size() >= 69) { out += line + '\n'; line.clear(); }
             }
             out += line + '\n';
         } else {
             QByteArray row((w + 7) / 8, 0);
-            for (int x = 0; x < w; ++x) if (idx[y * w + x] == 0) row[x / 8] = char(uchar(row[x / 8]) | (0x80 >> (x % 8)));
+            for (int x = 0; x < w; ++x) if (idx[qsizetype(y) * w + x] == 0) row[x / 8] = char(uchar(row[x / 8]) | (0x80 >> (x % 8)));
             out += row;
         }
     }
@@ -163,7 +163,7 @@ bool readPam(const QByteArray &d, ImageSeq &out, QString *err) {
     if (pos + qint64(w) * h * depth * bps > d.size()) { setErr(err, QStringLiteral("PAM: truncated data")); return false; }
     const uchar *p = reinterpret_cast<const uchar *>(d.constData()) + pos;
     const bool bw = tupl.startsWith("BLACKANDWHITE");
-    auto sample = [&](qint64 i) { const int v = bps == 2 ? (p[i * 2] << 8 | p[i * 2 + 1]) : p[i]; return bw ? (v ? 255 : 0) : (v * 255 + maxv / 2) / maxv; };
+    auto sample = [&](qint64 i) { const int v = bps == 2 ? (p[qsizetype(i) * 2] << 8 | p[qsizetype(i) * 2 + 1]) : p[i]; return bw ? (v ? 255 : 0) : (v * 255 + maxv / 2) / maxv; };
     QImage img(w, h, QImage::Format_ARGB32);
     for (int y = 0; y < h; ++y) {
         QRgb *row = reinterpret_cast<QRgb *>(img.scanLine(y));

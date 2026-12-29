@@ -84,7 +84,7 @@ RgbaPal quantizeAlpha(const QImage &img, const ExportOptions &o) {
             const int a = qAlpha(s[x]);
             if (a == 255) continue;
             if (a == 0 || translucent.isEmpty()) {
-                if (anyClear) r.idx[y * w + x] = 0;
+                if (anyClear) r.idx[qsizetype(y) * w + x] = 0;
                 continue;
             }
             int best = 0, bestD = INT32_MAX;
@@ -94,7 +94,7 @@ RgbaPal quantizeAlpha(const QImage &img, const ExportOptions &o) {
                 const int d = dr * dr * 3 + dg * dg * 4 + db * db * 2 + da * da * 6;
                 if (d < bestD) { bestD = d; best = i; }
             }
-            r.idx[y * w + x] = uchar((anyClear ? 1 : 0) + best);
+            r.idx[qsizetype(y) * w + x] = uchar((anyClear ? 1 : 0) + best);
         }
     }
     return r;

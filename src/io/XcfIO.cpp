@@ -76,7 +76,7 @@ int to8(double v, bool linear, bool isAlpha) {
 }
 
 bool decodeRleTile(XR &r, qint64 end, int pixels, int bpp, QByteArray &tile) {
-    tile = QByteArray(pixels * bpp, 0);
+    tile = QByteArray(qsizetype(pixels) * bpp, 0);
     uchar *d = reinterpret_cast<uchar *>(tile.data());
     for (int b = 0; b < bpp; ++b) {
         int i = 0;
@@ -87,14 +87,14 @@ bool decodeRleTile(XR &r, qint64 end, int pixels, int bpp, QByteArray &tile) {
                 int count;
                 if (n == 128) { count = r.u8() << 8; count |= r.u8(); } else count = 256 - n;
                 if (i + count > pixels || !r.need(count) || r.pos + count > end) return false;
-                for (int k = 0; k < count; ++k) d[(i + k) * bpp + b] = r.p[r.pos + k];
+                for (int k = 0; k < count; ++k) d[qsizetype(i + k) * bpp + b] = r.p[r.pos + k];
                 r.pos += count; i += count;
             } else {
                 int count;
                 if (n == 127) { count = r.u8() << 8; count |= r.u8(); } else count = n + 1;
                 const uchar v = r.u8();
                 if (i + count > pixels) return false;
-                for (int k = 0; k < count; ++k) d[(i + k) * bpp + b] = v;
+                for (int k = 0; k < count; ++k) d[qsizetype(i + k) * bpp + b] = v;
                 i += count;
             }
         }
@@ -117,7 +117,7 @@ bool readHierarchy(XR &r, quint64 hptr, int compression, QByteArray &pix, int &w
     const quint64 after = r.ptr();   // 0 terminator (or next pointer in some files)
     Q_UNUSED(after);
     if (!r.ok) return false;
-    if (tiles.size() != tw * th) return false;
+    if (tiles.size() != qsizetype(tw) * th) return false;
     pix = QByteArray(qsizetype(w) * h * bpp, 0);
     if (pix.size() != qsizetype(w) * h * bpp) return false;
     for (int t = 0; t < tiles.size(); ++t) {
@@ -131,11 +131,11 @@ bool readHierarchy(XR &r, quint64 hptr, int compression, QByteArray &pix, int &w
         QByteArray tile;
         if (compression == 0) {
             if (!r.need(qint64(pixels) * bpp)) return false;
-            tile = QByteArray(reinterpret_cast<const char *>(r.p + r.pos), pixels * bpp);
+            tile = QByteArray(reinterpret_cast<const char *>(r.p + r.pos), qsizetype(pixels) * bpp);
         } else if (compression == 1) {
             if (!decodeRleTile(r, end, pixels, bpp, tile)) return false;   // a tile's data ends where the next one starts
         } else if (compression == 2) {
-            tile = QByteArray(pixels * bpp, 0);
+            tile = QByteArray(qsizetype(pixels) * bpp, 0);
             z_stream zs{};
             if (inflateInit(&zs) != Z_OK) return false;
             zs.next_in = const_cast<Bytef *>(r.p + start);
@@ -147,7 +147,7 @@ bool readHierarchy(XR &r, quint64 hptr, int compression, QByteArray &pix, int &w
             if (rc != Z_STREAM_END && zs.avail_out != 0) return false;
         } else return false;
         for (int y = 0; y < ch; ++y)
-            std::memcpy(pix.data() + (qint64(ty * 64 + y) * w + tx * 64) * bpp, tile.constData() + qint64(y) * cw * bpp, size_t(cw) * bpp);
+            std::memcpy(pix.data() + ((qint64(ty) * 64 + y) * w + qsizetype(tx) * 64) * bpp, tile.constData() + qint64(y) * cw * bpp, size_t(cw) * bpp);
     }
     return true;
 }
@@ -317,8 +317,8 @@ bool readXcf(const QByteArray &d, LayeredImage &out, QString *err) {
                     R = qRed(c); G = qGreen(c); B = qBlue(c);
                     if (hasA) A = px[1];
                 } else if (ltype <= 1) {
-                    R = to8(comp(px, pr), pr.linear, false); G = to8(comp(px + cb, pr), pr.linear, false); B = to8(comp(px + 2 * cb, pr), pr.linear, false);
-                    if (hasA) A = to8(comp(px + 3 * cb, pr), false, true);
+                    R = to8(comp(px, pr), pr.linear, false); G = to8(comp(px + cb, pr), pr.linear, false); B = to8(comp(px + qsizetype(2) * cb, pr), pr.linear, false);
+                    if (hasA) A = to8(comp(px + qsizetype(3) * cb, pr), false, true);
                 } else {
                     R = G = B = to8(comp(px, pr), pr.linear, false);
                     if (hasA) A = to8(comp(px + cb, pr), false, true);
@@ -389,7 +389,7 @@ bool writeXcf(QByteArray &out, const LayeredImage &li, QString *err) {
         const RasterLayer &L = *items[k].L;
         const QImage img = L.image.convertToFormat(QImage::Format_ARGB32);
         const int w = img.width(), h = img.height();
-        putBe32(out, layerTable + 4 * k, quint32(out.size()));
+        putBe32(out, layerTable + qsizetype(4) * k, quint32(out.size()));
         be32(out, quint32(w)); be32(out, quint32(h)); be32(out, 1);   // RGBA
         xstr(out, L.name.isEmpty() ? QStringLiteral("Layer") : L.name);
         prop(out, 6, u32p(quint32(qBound(0, L.opacity, 255))));
@@ -416,13 +416,13 @@ bool writeXcf(QByteArray &out, const LayeredImage &li, QString *err) {
             const int tx = t % tw, ty = t / tw;
             const int cw = qMin(64, w - tx * 64), ch = qMin(64, h - ty * 64);
             for (int y = 0; y < ch; ++y) {
-                const QRgb *s = reinterpret_cast<const QRgb *>(img.constScanLine(ty * 64 + y)) + tx * 64;
+                const QRgb *s = reinterpret_cast<const QRgb *>(img.constScanLine(ty * 64 + y)) + qsizetype(tx) * 64;
                 for (int x = 0; x < cw; ++x) {
-                    uchar *dp = tile.data() + (y * cw + x) * 4;
+                    uchar *dp = tile.data() + (qsizetype(y) * cw + x) * 4;
                     dp[0] = uchar(qRed(s[x])); dp[1] = uchar(qGreen(s[x])); dp[2] = uchar(qBlue(s[x])); dp[3] = uchar(qAlpha(s[x]));
                 }
             }
-            putBe32(out, tptrAt + 4 * t, quint32(out.size()));
+            putBe32(out, tptrAt + qsizetype(4) * t, quint32(out.size()));
             for (int b = 0; b < 4; ++b) out += rleEncodePlane(tile.data() + b, cw * ch, 4);
         }
         // XCF v010 uses 32-bit offsets: refuse files that would overflow them

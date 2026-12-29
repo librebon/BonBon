@@ -81,8 +81,8 @@ public:
         const double fx = ox - std::floor(ox), fy = oy - std::floor(oy);
         const qint64 ix = qint64(std::floor(ox)), iy = qint64(std::floor(oy));
         const int pad = 2;
-        const qint64 fullW = qint64(std::ceil(m_st.width * sx)) + 2 * pad + 2;
-        const qint64 fullH = qint64(std::ceil(m_st.height * sy)) + 2 * pad + 2;
+        const qint64 fullW = qint64(std::ceil(m_st.width * sx)) + qsizetype(2) * pad + 2;
+        const qint64 fullH = qint64(std::ceil(m_st.height * sy)) + qsizetype(2) * pad + 2;
         if (fullW <= 0 || fullH <= 0 || fullW * fullH > 300000000LL || ix < 0 || iy < 0
             || ix + outW + pad > fullW || iy + outH + pad > fullH)
             return renderScaledRect(m_st, m_frame, rect, outW, outH);
@@ -184,11 +184,11 @@ Plan plan(const Document &doc, const QString &baseName) {
     std::sort(ys.begin(), ys.end()); ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
     p.xs = xs; p.ys = ys;
     const int nc = xs.size() - 1, nr = ys.size() - 1;
-    QVector<int> owner(nc * nr, -1);
+    QVector<int> owner(qsizetype(nc) * nr, -1);
     for (int si = 0; si < rects.size(); ++si)
         for (int r = 0; r < nr; ++r)
             for (int c = 0; c < nc; ++c)
-                if (rects[si].contains(QRect(xs[c], ys[r], xs[c + 1] - xs[c], ys[r + 1] - ys[r]))) owner[r * nc + c] = si;
+                if (rects[si].contains(QRect(xs[c], ys[r], xs[c + 1] - xs[c], ys[r + 1] - ys[r]))) owner[qsizetype(r) * nc + c] = si;
     QSet<QString> used;
     auto unique = [&](QString n) {
         QString b = n; int k = 2;
@@ -196,13 +196,13 @@ Plan plan(const Document &doc, const QString &baseName) {
         used.insert(n);
         return n;
     };
-    QVector<bool> done(nc * nr, false);
+    QVector<bool> done(qsizetype(nc) * nr, false);
     for (int r = 0; r < nr; ++r) {
         for (int c = 0; c < nc; ++c) {
-            if (done[r * nc + c]) continue;
+            if (done[qsizetype(r) * nc + c]) continue;
             Region g;
             g.row = r; g.col = c;
-            int si = owner[r * nc + c];
+            int si = owner[qsizetype(r) * nc + c];
             if (si >= 0) {
                 const QRect &sr = rects[si];
                 int c2 = c, r2 = r;
@@ -215,13 +215,13 @@ Plan plan(const Document &doc, const QString &baseName) {
                 g.name = unique(n.isEmpty() ? QStringLiteral("%1_r%2_c%3").arg(baseName).arg(r + 1).arg(c + 1) : n);
             } else {
                 int c2 = c;
-                while (c2 + 1 < nc && owner[r * nc + c2 + 1] < 0 && !done[r * nc + c2 + 1]) ++c2;
+                while (c2 + 1 < nc && owner[qsizetype(r) * nc + c2 + 1] < 0 && !done[qsizetype(r) * nc + c2 + 1]) ++c2;
                 g.colSpan = c2 - c + 1;
                 g.rect = QRect(xs[c], ys[r], xs[c2 + 1] - xs[c], ys[r + 1] - ys[r]);
                 g.name = unique(QStringLiteral("%1_r%2_c%3").arg(baseName).arg(r + 1).arg(c + 1));
             }
             for (int rr = g.row; rr < g.row + g.rowSpan; ++rr)
-                for (int cc = g.col; cc < g.col + g.colSpan; ++cc) done[rr * nc + cc] = true;
+                for (int cc = g.col; cc < g.col + g.colSpan; ++cc) done[qsizetype(rr) * nc + cc] = true;
             p.regions << g;
         }
     }

@@ -1,6 +1,5 @@
 #include "WelcomeDialog.h"
 #include "Brand.h"
-#include "ColorPicker.h"
 #include "Dialogs.h"
 #include "Icons.h"
 #include "Theme.h"

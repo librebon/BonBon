@@ -23,7 +23,7 @@ bool readWebp(const QByteArray &d, ImageSeq &out, QString *err) {
         uint8_t *buf = nullptr;
         int ts = 0;
         if (!WebPAnimDecoderGetNext(dec, &buf, &ts)) { setErr(err, QStringLiteral("WebP: frame decode failed")); WebPAnimDecoderDelete(dec); return false; }
-        QImage img(buf, int(info.canvas_width), int(info.canvas_height), int(info.canvas_width) * 4, QImage::Format_ARGB32);
+        QImage img(buf, int(info.canvas_width), int(info.canvas_height), qsizetype(int(info.canvas_width)) * 4, QImage::Format_ARGB32);
         out.frames.append({img.copy(), ts - prev > 0 ? ts - prev : 100});
         prev = ts;
     }

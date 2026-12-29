@@ -75,15 +75,15 @@ QImage feather(const QImage &m, double radius) {
 // distance (px, pixel centre to the nearest site centre) for every pixel
 static QVector<float> distanceTo(const QImage &m, bool toSelected) {
     const int w = m.width(), h = m.height();
-    QVector<char> site(w * h, 0);
+    QVector<char> site(qsizetype(w) * h, 0);
     for (int y = 0; y < h; ++y) {
         const uchar *s = m.constScanLine(y);
-        for (int x = 0; x < w; ++x) site[y * w + x] = (s[x] >= 128) == toSelected;
+        for (int x = 0; x < w; ++x) site[qsizetype(y) * w + x] = (s[x] >= 128) == toSelected;
     }
     QVector<QPoint> v;
     fx::nearestSites(site, w, h, v);
-    QVector<float> d(w * h);
-    for (int i = 0; i < w * h; ++i) d[i] = std::sqrt(float(v[i].x()) * v[i].x() + float(v[i].y()) * v[i].y());
+    QVector<float> d(qsizetype(w) * h);
+    for (qsizetype i = 0; i < qsizetype(w) * h; ++i) d[i] = std::sqrt(float(v[i].x()) * v[i].x() + float(v[i].y()) * v[i].y());
     return d;
 }
 
@@ -94,7 +94,7 @@ QImage expand(const QImage &m, double px) {
     for (int y = 0; y < r.height(); ++y) {
         uchar *s = r.scanLine(y);
         for (int x = 0; x < r.width(); ++x) {
-            const double c = qBound(0.0, px + 0.5 - d[y * r.width() + x] + 0.5, 1.0);   // anti-aliased edge
+            const double c = qBound(0.0, px + 0.5 - d[qsizetype(y) * r.width() + x] + 0.5, 1.0);   // anti-aliased edge
             s[x] = uchar(qMax<int>(s[x], int(c * 255 + 0.5)));
         }
     }
@@ -111,7 +111,7 @@ QImage contract(const QImage &m, double px) {
     for (int y = 0; y < r.height(); ++y) {
         uchar *s = r.scanLine(y);
         for (int x = 0; x < r.width(); ++x) {
-            const double c = qBound(0.0, d[(y + 1) * padded.width() + x + 1] - 0.5 - px + 0.5, 1.0);
+            const double c = qBound(0.0, d[qsizetype(y + 1) * padded.width() + x + 1] - 0.5 - px + 0.5, 1.0);
             s[x] = uchar(qMin<int>(s[x], int(c * 255 + 0.5)));
         }
     }
@@ -133,7 +133,7 @@ QImage similar(const QImage &imgIn, const QImage &m, int tolerance) {
     const QImage img = imgIn.convertToFormat(QImage::Format_ARGB32);
     // colours under the selection, in 32 levels per channel, then grown by the tolerance
     const int N = 32, step = 256 / N;
-    QVector<char> bins(N * N * N, 0);
+    QVector<char> bins(qsizetype(N * N) * N, 0);
     auto bin = [&](QRgb c) { return (qRed(c) / step) * N * N + (qGreen(c) / step) * N + qBlue(c) / step; };
     bool any = false;
     for (int y = 0; y < img.height() && y < m.height(); ++y) {

@@ -134,7 +134,7 @@ bool decodePlane(Reader &r, int comp, int w, int h, int depth, bool psb, qint64 
         r.pos += rowBytes * h;
     } else if (comp == 1) {
         QVector<quint32> counts;
-        if (rleCountsShared && sharedCounts) counts = sharedCounts->mid(sharedIndex * h, h);
+        if (rleCountsShared && sharedCounts) counts = sharedCounts->mid(qsizetype(sharedIndex) * h, h);
         else for (int y = 0; y < h; ++y) counts << (psb ? r.u32() : r.u16());
         for (int y = 0; y < h; ++y) {
             if (!r.need(counts[y])) return false;
@@ -154,15 +154,15 @@ bool decodePlane(Reader &r, int comp, int w, int h, int depth, bool psb, qint64 
                 if (depth == 8) for (int x = 1; x < w; ++x) row[x] = uchar(row[x] + row[x - 1]);
                 else if (depth == 16) {
                     for (int x = 1; x < w; ++x) {
-                        const quint16 prev = quint16(row[(x - 1) * 2] << 8 | row[(x - 1) * 2 + 1]);
-                        const quint16 cur = quint16((row[x * 2] << 8 | row[x * 2 + 1]) + prev);
-                        row[x * 2] = uchar(cur >> 8); row[x * 2 + 1] = uchar(cur);
+                        const quint16 prev = quint16(row[qsizetype(x - 1) * 2] << 8 | row[qsizetype(x - 1) * 2 + 1]);
+                        const quint16 cur = quint16((row[qsizetype(x) * 2] << 8 | row[qsizetype(x) * 2 + 1]) + prev);
+                        row[qsizetype(x) * 2] = uchar(cur >> 8); row[qsizetype(x) * 2 + 1] = uchar(cur);
                     }
                 } else if (depth == 32) {
                     // byte-wise delta over the row, then the bytes are stored as 4 planes (all MSBs first)
                     for (qint64 x = 1; x < rowBytes; ++x) row[x] = uchar(row[x] + row[x - 1]);
                     QByteArray tmp(reinterpret_cast<const char *>(row), qsizetype(rowBytes));
-                    for (int x = 0; x < w; ++x) for (int b = 0; b < 4; ++b) row[x * 4 + b] = uchar(tmp[b * w + x]);
+                    for (int x = 0; x < w; ++x) for (int b = 0; b < 4; ++b) row[qsizetype(x) * 4 + b] = uchar(tmp[qsizetype(b) * w + x]);
                 }
             }
         }
@@ -453,7 +453,7 @@ bool readPsd(const QByteArray &d, LayeredImage &out, QString *err) {
         const bool hasAlpha = channels > ncol && mode != 7;
         const int planesToRead = qMin(channels, ncol + (hasAlpha ? 1 : 0));
         QVector<quint32> counts;
-        if (comp == 1) for (int i = 0; i < channels * h; ++i) counts << (psb ? r.u32() : r.u16());
+        if (comp == 1) for (qint64 i = 0; i < qint64(channels) * h; ++i) counts << (psb ? r.u32() : r.u16());
         QVector<QByteArray> planes;
         bool okc = r.ok;
         for (int c = 0; c < planesToRead && okc; ++c) {

@@ -401,7 +401,11 @@ struct Symbol {
     // 0.3.17: body digest for instance visual-cache keys (includes nested instance digests).
     // Cleared when frames change; recomputed lazily while a SymbolScope is active.
     mutable QByteArray bodyKeyCache;
-    void invalidateBodyKey() const { bodyKeyCache.clear(); }
+    // bodyKeyCache is shared (implicit sharing) between a document and the snapshots that the
+    // save-thumbnail and Optimize workers render, so every access goes through these locked helpers.
+    void invalidateBodyKey() const;
+    QByteArray cachedBodyKey() const;                 // empty when not computed yet
+    void storeBodyKey(const QByteArray &key) const;
     QRectF bounds() const;             // union of the geometric bounds of every frame
     QRectF visualBounds() const;       // including strokes and effects
     QRectF artworkBounds() const;      // like visualBounds, but without the antialias pad

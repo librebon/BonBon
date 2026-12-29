@@ -162,7 +162,7 @@ void boxBlur(QVector<float> &a, int w, int h, int r) {
     QVector<float> t(qMax(w, h));
     for (int pass = 0; pass < 3; ++pass) {
         for (int y = 0; y < h; ++y) {
-            float *row = a.data() + y * w;
+            float *row = a.data() + qsizetype(y) * w;
             double acc = 0;
             for (int i = -r; i <= r; ++i) acc += row[qBound(0, i, w - 1)];
             for (int x = 0; x < w; ++x) {
@@ -173,12 +173,12 @@ void boxBlur(QVector<float> &a, int w, int h, int r) {
         }
         for (int x = 0; x < w; ++x) {
             double acc = 0;
-            for (int i = -r; i <= r; ++i) acc += a[qBound(0, i, h - 1) * w + x];
+            for (int i = -r; i <= r; ++i) acc += a[qsizetype(qBound(0, i, h - 1)) * w + x];
             for (int y = 0; y < h; ++y) {
                 t[y] = float(acc / (2 * r + 1));
-                acc += a[qMin(h - 1, y + r + 1) * w + x] - a[qMax(0, y - r) * w + x];
+                acc += a[qsizetype(qMin(h - 1, y + r + 1)) * w + x] - a[qsizetype(qMax(0, y - r)) * w + x];
             }
-            for (int y = 0; y < h; ++y) a[y * w + x] = t[y];
+            for (int y = 0; y < h; ++y) a[qsizetype(y) * w + x] = t[y];
         }
     }
 }
@@ -192,7 +192,7 @@ Patch readPatch(const QImage &img, const QRect &R, QPoint shift, const QImage &f
     Patch p;
     p.R = R;
     const int w = R.width(), h = R.height();
-    for (auto &c : p.ch) c.resize(w * h);
+    for (auto &c : p.ch) c.resize(qsizetype(w) * h);
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             const int ix = R.left() + x, iy = R.top() + y;
@@ -200,7 +200,7 @@ Patch readPatch(const QImage &img, const QRect &R, QPoint shift, const QImage &f
             QRgb v;
             if (sx >= 0 && sy >= 0 && sx < img.width() && sy < img.height()) v = reinterpret_cast<const QRgb *>(img.constScanLine(sy))[sx];
             else v = reinterpret_cast<const QRgb *>(fallback.constScanLine(iy))[ix];
-            p.ch[0][y * w + x] = qRed(v); p.ch[1][y * w + x] = qGreen(v); p.ch[2][y * w + x] = qBlue(v); p.ch[3][y * w + x] = qAlpha(v);
+            p.ch[0][qsizetype(y) * w + x] = qRed(v); p.ch[1][qsizetype(y) * w + x] = qGreen(v); p.ch[2][qsizetype(y) * w + x] = qBlue(v); p.ch[3][qsizetype(y) * w + x] = qAlpha(v);
         }
     return p;
 }
@@ -226,7 +226,7 @@ void healDab(QImage &img, const QImage &srcIn, QPointF c, QPointF offset, double
     const QRect tip = dabRect(img, c, r);
     if (tip.isEmpty()) return;
     const QRect R = tip.adjusted(-pad, -pad, pad, pad).intersected(img.rect());
-    const int w = R.width(), h = R.height(), n = w * h;
+    const int w = R.width(), h = R.height(); const qsizetype n = qsizetype(w) * h;
     const QPoint shift(qRound(offset.x()), qRound(offset.y()));
     Patch dst = readPatch(img, R, QPoint(0, 0), img);
     Patch sp = readPatch(src, R, shift - srcOrigin, img);
@@ -236,8 +236,8 @@ void healDab(QImage &img, const QImage &srcIn, QPointF c, QPointF offset, double
     for (int y = 0; y < h; ++y)
         for (int x = 0; x < w; ++x) {
             const double dd = QLineF(c, QPointF(R.left() + x + 0.5, R.top() + y + 0.5)).length();
-            tw[y * w + x] = float(mode == HealMode::Replace ? (dd < r ? 1.0 : 0.0) : edgeWeight(dd, r, edge));
-            m[y * w + x] = dd < r ? 0.f : 1.f;
+            tw[qsizetype(y) * w + x] = float(mode == HealMode::Replace ? (dd < r ? 1.0 : 0.0) : edgeWeight(dd, r, edge));
+            m[qsizetype(y) * w + x] = dd < r ? 0.f : 1.f;
         }
     QVector<float> mb = m;
     boxBlur(mb, w, h, br);
@@ -246,7 +246,7 @@ void healDab(QImage &img, const QImage &srcIn, QPointF c, QPointF offset, double
     for (int y = 0; y < h; ++y) {
         QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(R.top() + y));
         for (int x = 0; x < w; ++x) {
-            const int i = y * w + x;
+            const qsizetype i = qsizetype(y) * w + x;
             const double wgt = tw[i] * clipAt(clip, R.left() + x, R.top() + y);
             if (wgt <= 0) continue;
             // Alpha still follows the Poisson membrane so coverage heals with the source.

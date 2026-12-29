@@ -98,10 +98,10 @@ double metricDist(double dx, double dy, int m) {
 
 // ---- generators producing per-pixel values
 Field pointwise(const Params &p, int w, int h, const std::atomic<bool> *cancel, double (*fn)(const Params &, double, double)) {
-    Field f; f.w = w; f.h = h; f.v.resize(w * h);
+    Field f; f.w = w; f.h = h; f.v.resize(qsizetype(w) * h);
     rows(h, [&](int y) {
         const double u = (y + 0.5) / h;
-        float *line = f.v.data() + y * w;
+        float *line = f.v.data() + qsizetype(y) * w;
         for (int x = 0; x < w; ++x) line[x] = float(fn(p, (x + 0.5) / w, u));
     }, cancel);
     return f;
@@ -214,14 +214,14 @@ double genPattern(const Params &p, double t, double u) {
 Field plasma(const Params &p, int w, int h) {
     int N = 1;
     while (N < std::max(w, h) && N < 1024) N <<= 1;
-    QVector<float> g(N * N);
+    QVector<float> g(qsizetype(N) * N);
     std::mt19937 rng(p.seed * 2654435761u + 77);
     std::uniform_real_distribution<float> uni(-1.f, 1.f);
     int step = N;
     const int start = std::max(1, int(std::lround(p.scale)));
     while (step > 1 && N / step < start) step >>= 1;
-    for (int y = 0; y < N; y += step) for (int x = 0; x < N; x += step) g[y * N + x] = uni(rng);
-    auto at = [&](int x, int y) -> float & { return g[wrapi(y, N) * N + wrapi(x, N)]; };
+    for (int y = 0; y < N; y += step) for (int x = 0; x < N; x += step) g[qsizetype(y) * N + x] = uni(rng);
+    auto at = [&](int x, int y) -> float & { return g[qsizetype(wrapi(y, N)) * N + wrapi(x, N)]; };
     float amp = 1.f;
     const float rough = float(std::clamp(p.persistence, 0.05, 0.95));
     while (step > 1) {
@@ -233,12 +233,12 @@ Field plasma(const Params &p, int w, int h) {
             at(x, y) = (at(x - hs, y) + at(x + hs, y) + at(x, y - hs) + at(x, y + hs)) * 0.25f + uni(rng) * amp;
         step = hs;
     }
-    Field f; f.w = w; f.h = h; f.v.resize(w * h);
+    Field f; f.w = w; f.h = h; f.v.resize(qsizetype(w) * h);
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {   // bilinear, wrapping
         const double sx = (x + 0.5) * N / w - 0.5, sy = (y + 0.5) * N / h - 0.5;
         const int x0 = int(std::floor(sx)), y0 = int(std::floor(sy));
         const float ax = float(sx - x0), ay = float(sy - y0);
-        f.v[y * w + x] = (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay) + (at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax) * ay;
+        f.v[qsizetype(y) * w + x] = (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay) + (at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax) * ay;
     }
     normalise(f.v);
     return f;
@@ -246,14 +246,14 @@ Field plasma(const Params &p, int w, int h) {
 
 // sample a cell grid (gw x gh) up to w x h by nearest cell
 Field fromCells(const QVector<uchar> &cells, int gw, int gh, int w, int h, int nStates) {
-    Field f; f.w = w; f.h = h; f.v.resize(w * h); f.st.resize(w * h); f.nStates = nStates;
+    Field f; f.w = w; f.h = h; f.v.resize(qsizetype(w) * h); f.st.resize(qsizetype(w) * h); f.nStates = nStates;
     for (int y = 0; y < h; ++y) {
-        const int cy = std::min(gh - 1, y * gh / h);
+        const int cy = int(std::min<qint64>(gh - 1, qint64(y) * gh / h));
         for (int x = 0; x < w; ++x) {
-            const int cx = std::min(gw - 1, x * gw / w);
-            const uchar s = cells[cy * gw + cx];
-            f.st[y * w + x] = s;
-            f.v[y * w + x] = nStates > 1 ? float(s) / (nStates - 1) : float(s);
+            const int cx = int(std::min<qint64>(gw - 1, qint64(x) * gw / w));
+            const uchar s = cells[qsizetype(cy) * gw + cx];
+            f.st[qsizetype(y) * w + x] = s;
+            f.v[qsizetype(y) * w + x] = nStates > 1 ? float(s) / (nStates - 1) : float(s);
         }
     }
     return f;
@@ -273,7 +273,7 @@ QVector<uchar> randomCells(int n, int states, double density, quint32 seed) {
 Field grayScott(const Params &p, int w, int h, const std::atomic<bool> *cancel) {
     const int cs = std::max(1, p.cell);
     const int gw = std::clamp(w / cs, 8, 320), gh = std::clamp(h / cs, 8, 320);
-    QVector<float> U(gw * gh, 1.f), V(gw * gh, 0.f), U2(gw * gh), V2(gw * gh);
+    QVector<float> U(qsizetype(gw) * gh, 1.f), V(qsizetype(gw) * gh, 0.f), U2(qsizetype(gw) * gh), V2(qsizetype(gw) * gh);
     std::mt19937 rng(p.seed * 374761393u + 7);
     std::uniform_int_distribution<int> rx(0, gw - 1), ry(0, gh - 1);
     const int blobs = std::max(6, gw * gh / 110);
@@ -289,10 +289,10 @@ Field grayScott(const Params &p, int w, int h, const std::atomic<bool> *cancel) 
     for (int s = 0; s < steps; ++s) {
         if (cancel && cancel->load()) break;
         for (int y = 0; y < gh; ++y) {
-            const int ym = wrapi(y - 1, gh) * gw, yp = wrapi(y + 1, gh) * gw, yc = y * gw;
+            const qsizetype ym = qsizetype(wrapi(y - 1, gh)) * gw, yp = qsizetype(wrapi(y + 1, gh)) * gw, yc = qsizetype(y) * gw;
             for (int x = 0; x < gw; ++x) {
                 const int xm = x == 0 ? gw - 1 : x - 1, xp = x == gw - 1 ? 0 : x + 1;
-                const int k = yc + x;
+                const qsizetype k = yc + x;
                 const float lu = 0.2f * (U[yc + xm] + U[yc + xp] + U[ym + x] + U[yp + x]) + 0.05f * (U[ym + xm] + U[ym + xp] + U[yp + xm] + U[yp + xp]) - U[k];
                 const float lv = 0.2f * (V[yc + xm] + V[yc + xp] + V[ym + x] + V[yp + x]) + 0.05f * (V[ym + xm] + V[ym + xp] + V[yp + xm] + V[yp + xp]) - V[k];
                 const float uvv = U[k] * V[k] * V[k];
@@ -302,13 +302,13 @@ Field grayScott(const Params &p, int w, int h, const std::atomic<bool> *cancel) 
         }
         U.swap(U2); V.swap(V2);
     }
-    Field f; f.w = w; f.h = h; f.v.resize(w * h);
+    Field f; f.w = w; f.h = h; f.v.resize(qsizetype(w) * h);
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
         const double sx = (x + 0.5) * gw / w - 0.5, sy = (y + 0.5) * gh / h - 0.5;
         const int x0 = int(std::floor(sx)), y0 = int(std::floor(sy));
         const float ax = float(sx - x0), ay = float(sy - y0);
-        auto at = [&](int xx, int yy) { return V[wrapi(yy, gh) * gw + wrapi(xx, gw)]; };
-        f.v[y * w + x] = (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay) + (at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax) * ay;
+        auto at = [&](int xx, int yy) { return V[qsizetype(wrapi(yy, gh)) * gw + wrapi(xx, gw)]; };
+        f.v[qsizetype(y) * w + x] = (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay) + (at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax) * ay;
     }
     normalise(f.v);
     return f;
@@ -421,30 +421,30 @@ static inline int moore8(const QVector<uchar> &g, int w, int h, int x, int y, uc
 }
 
 QVector<uchar> lifeStep(const QVector<uchar> &g, int w, int h, const LifeRule &r) {
-    QVector<uchar> out(w * h);
+    QVector<uchar> out(qsizetype(w) * h);
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
         const int n = moore8(g, w, h, x, y, 1);
-        const bool alive = g[y * w + x];
-        out[y * w + x] = alive ? ((r.survive >> n) & 1) : ((r.born >> n) & 1);
+        const bool alive = g[qsizetype(y) * w + x];
+        out[qsizetype(y) * w + x] = alive ? ((r.survive >> n) & 1) : ((r.born >> n) & 1);
     }
     return out;
 }
 
 QVector<uchar> briansBrainStep(const QVector<uchar> &g, int w, int h) {
-    QVector<uchar> out(w * h);
+    QVector<uchar> out(qsizetype(w) * h);
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-        const uchar s = g[y * w + x];
-        out[y * w + x] = s == 1 ? 2 : s == 2 ? 0 : (moore8(g, w, h, x, y, 1) == 2 ? 1 : 0);
+        const uchar s = g[qsizetype(y) * w + x];
+        out[qsizetype(y) * w + x] = s == 1 ? 2 : s == 2 ? 0 : (moore8(g, w, h, x, y, 1) == 2 ? 1 : 0);
     }
     return out;
 }
 
 QVector<uchar> cyclicStep(const QVector<uchar> &g, int w, int h, int n, int threshold, int range, bool moore) {
-    QVector<uchar> out(w * h);
+    QVector<uchar> out(qsizetype(w) * h);
     n = std::max(2, n);
     range = std::clamp(range, 1, 10);
     for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) {
-        const uchar s = g[y * w + x], nx = uchar((s + 1) % n);
+        const uchar s = g[qsizetype(y) * w + x], nx = uchar((s + 1) % n);
         int c = 0;
         for (int j = -range; j <= range && c < threshold; ++j) {
             const int yy = wrapi(y + j, h) * w;
@@ -454,7 +454,7 @@ QVector<uchar> cyclicStep(const QVector<uchar> &g, int w, int h, int n, int thre
                 if (g[yy + wrapi(x + i, w)] == nx && ++c >= threshold) break;
             }
         }
-        out[y * w + x] = c >= threshold ? nx : s;
+        out[qsizetype(y) * w + x] = c >= threshold ? nx : s;
     }
     return out;
 }
@@ -614,7 +614,7 @@ Field generate(const Params &p, int w, int h, const std::atomic<bool> *cancel) {
     else if (g == QLatin1String("grayscott")) f = grayScott(p, w, h, cancel);
     else if (g == QLatin1String("elementary")) {
         const auto rws = elementary(p.rule, gw, gh, p.singleCell, p.seed, p.density);
-        QVector<uchar> cells; cells.reserve(gw * gh);
+        QVector<uchar> cells; cells.reserve(qsizetype(gw) * gh);
         for (const auto &r : rws) cells += r;
         f = fromCells(cells, gw, gh, w, h, 2);
     } else if (g == QLatin1String("life")) {
@@ -668,7 +668,7 @@ QImage render(const Params &p, int w, int h, const std::atomic<bool> *cancel) {
     for (int y = 0; y < h; ++y) {
         QRgb *line = reinterpret_cast<QRgb *>(img.scanLine(y));
         for (int x = 0; x < w; ++x) {
-            const int k = y * w + x;
+            const qsizetype k = qsizetype(y) * w + x;
             line[x] = perState ? stateLut.value(f.st[k], 0) : lut[std::clamp(int(f.v[k] * 1023 + 0.5f), 0, 1023)];
         }
     }

@@ -3051,7 +3051,6 @@ bool StylesPanel::editStyle(int index, const QString &name, const QString &categ
     if (redefineFromSelection) {
         if (const VObject *so = sourceObject()) {
             Style fresh = Style::fromObject(*so, n);
-            fresh.builtin = st.builtin;
             st.attrs = fresh.attrs;
         }
     }
